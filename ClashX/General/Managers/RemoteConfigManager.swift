@@ -145,33 +145,63 @@ class RemoteConfigManager {
         Logger.log("[Auto Upgrade] Finish \(config.name) result: \(error ?? "succeed")")
     }
 
-    static func getRemoteConfigData(config: RemoteConfigModel) async -> (String?, String?) {
-        guard let url = URL(string: config.url) else {
-            assertionFailure()
-            Logger.log("[getRemoteConfigData] url incorrect,\(config.name) \(config.url)")
-            return (nil, nil)
+    private enum SubscriptionDownloadError: Error {
+        case invalidURL
+        case transport
+        case httpStatus(Int)
+        case invalidBody
+
+        var message: String {
+            let title = NSLocalizedString("Download fail", comment: "")
+            if case .httpStatus(let status) = self {
+                return "\(title) (HTTP \(status))"
+            }
+            return title
         }
-        
+    }
+
+    private static func getRemoteConfigData(
+        config: RemoteConfigModel,
+        session: URLSession = .shared
+    ) async -> Result<(content: String, suggestedFilename: String?), SubscriptionDownloadError> {
+        guard let url = URL(string: config.url),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else {
+            return .failure(.invalidURL)
+        }
+
         do {
             var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
             if let userAgent = config.userAgent?.trimmingCharacters(in: .whitespacesAndNewlines),
                !userAgent.isEmpty, userAgent.rangeOfCharacter(from: .newlines) == nil {
                 urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             }
-            let (data, response) = try await URLSession.shared.data(for: urlRequest)
-            return (String(data: data, encoding: .utf8), response.suggestedFilename)
+            let (data, response) = try await session.data(for: urlRequest)
+            guard let http = response as? HTTPURLResponse else { return .failure(.transport) }
+            // An HTTP error page or a partial response must not reach the YAML verifier.
+            guard (200..<300).contains(http.statusCode), http.statusCode != 206 else {
+                return .failure(.httpStatus(http.statusCode))
+            }
+            guard let body = String(data: data, encoding: .utf8),
+                  body.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted) != nil else {
+                return .failure(.invalidBody)
+            }
+            return .success((body, response.suggestedFilename))
         } catch {
-            return (nil, nil)
+            return .failure(.transport)
         }
     }
 
     static func updateConfig(config: RemoteConfigModel) async -> String? {
-        let (configString, suggestedFilename) = await getRemoteConfigData(config: config)
-        guard let configStr = configString else {
-            return NSLocalizedString("Download fail", comment: "")
+        let download: (content: String, suggestedFilename: String?)
+        switch await getRemoteConfigData(config: config) {
+        case .success(let result):
+            download = result
+        case .failure(let error):
+            return error.message
         }
-        
-        let (newConfig, error) = decryptConfig(string: configStr, config: config)
+
+        let (newConfig, error) = decryptConfig(string: download.content, config: config)
         
         guard let newConfig, error == nil else {
             return NSLocalizedString("Decrypt config fail", comment: "") + ", " + "\(error ?? "unknown")"
@@ -182,7 +212,7 @@ class RemoteConfigManager {
             return NSLocalizedString("Remote Config Format Error", comment: "") + ": " + error
         }
 
-        if let suggestName = suggestedFilename, config.isPlaceHolderName {
+        if let suggestName = download.suggestedFilename, config.isPlaceHolderName {
             let name = URL(fileURLWithPath: suggestName).deletingPathExtension().lastPathComponent
             if !shared.configs.contains(where: { $0.name == name }) {
                 config.name = name
