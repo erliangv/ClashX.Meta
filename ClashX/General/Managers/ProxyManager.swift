@@ -160,7 +160,7 @@ final class ProxyManager: NSObject {
                 notifyStateChanged()
                 return
             }
-            let success = await enableSystemProxy(skipSavingOriginal: true, reportIncompatibleBind: true)
+            let success = await enableSystemProxy(skipSavingOriginal: true, reportFailure: true)
             guard success else {
                 notifyStateChanged()
                 return
@@ -180,7 +180,7 @@ final class ProxyManager: NSObject {
                 notifyStateChanged()
                 return
             }
-            let success = await enableSystemProxy(reportIncompatibleBind: true)
+            let success = await enableSystemProxy(reportFailure: true)
             guard success else {
                 notifyStateChanged()
                 return
@@ -262,11 +262,11 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableSystemProxy(skipSavingOriginal: Bool = false, reportIncompatibleBind: Bool = false) async -> Bool {
+    private func enableSystemProxy(skipSavingOriginal: Bool = false, reportFailure: Bool = false) async -> Bool {
         let config = ConfigManager.shared.currentConfig
         if RemoteControlManager.selectConfig == nil, config?.listenerExcludesLocalIPv4 == true {
             Logger.log("System proxy not applied: the local proxy listener does not include 127.0.0.1", level: .warning)
-            if reportIncompatibleBind {
+            if reportFailure {
                 UserNotificationCenter.shared.post(
                     title: NSLocalizedString("The system proxy could not be enabled.", comment: ""),
                     info: NSLocalizedString("This profile listens on another IPv4 address. To use the macOS system proxy, bind the local proxy to 127.0.0.1.", comment: ""),
@@ -286,8 +286,18 @@ final class ProxyManager: NSObject {
         // Snapshot user's pre-ClashX proxy once, so disable can restore it.
         // Takeover branch skips save (system is someone else's proxy).
         if !skipSavingOriginal, !Settings.disableRestoreProxy, savedProxyInfo == nil {
-            await saveCurrentProxySetting()
+            guard await saveCurrentProxySetting() else {
+                if reportFailure, !Task.isCancelled {
+                    UserNotificationCenter.shared.post(
+                        title: NSLocalizedString("The system proxy could not be enabled.", comment: ""),
+                        info: NSLocalizedString("ClashX Meta could not save the current proxy settings. macOS proxy settings were not changed.", comment: ""),
+                        notiOnly: false
+                    )
+                }
+                return false
+            }
         }
+        guard !Task.isCancelled else { return false }
 
         do {
             let message = ProxyConfigHelperMessages.EnableProxy(
@@ -310,14 +320,17 @@ final class ProxyManager: NSObject {
         }
     }
 
-    private func saveCurrentProxySetting() async {
+    private func saveCurrentProxySetting() async -> Bool {
         do {
             let payload = try await PrivilegedHelperManager.shared.request(
                 ProxyConfigHelperMessages.GetCurrentProxySetting())
+            guard !Task.isCancelled else { return false }
             savedProxyInfo = try payload.dictionary()
             Logger.log("saveCurrentProxySetting done", level: .debug)
+            return true
         } catch {
             Logger.log("saveCurrentProxySetting failed: \(error)", level: .error)
+            return false
         }
     }
 

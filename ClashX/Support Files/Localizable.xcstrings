@@ -34,6 +34,22 @@
         }
       }
     },
+    "ClashX Meta could not save the current proxy settings. macOS proxy settings were not changed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存当前代理配置，macOS 系统代理设置未更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法儲存目前的代理設定，macOS 系統代理設定未變更。"
+          }
+        }
+      }
+    },
     "ClashX Meta does not have permission to read the configuration file." : {
       "localizations" : {
         "zh-Hans" : {
