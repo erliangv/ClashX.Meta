@@ -135,6 +135,7 @@
 		01F335EB2AD10D0B0048AF77 /* Notification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4913C82221157D0200F6B87C /* Notification.swift */; };
 		01F335EC2AD10D0B0048AF77 /* ClashMetaConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 015F1E90288E42A50052B20A /* ClashMetaConfig.swift */; };
 		01F335ED2AD10D0B0048AF77 /* ProxyModeChangeCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ACD21BC27A04ED500BC4632 /* ProxyModeChangeCommand.swift */; };
+		8B032B8D2CEF5CB900296514 /* UpdateConfigCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B032B8C2CEF5CB900296514 /* UpdateConfigCommand.swift */; };
 		01F335EE2AD10D0B0048AF77 /* GeneralSettingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 498BC2542929CCAE00CA8084 /* GeneralSettingViewController.swift */; };
 		01F335EF2AD10D0B0048AF77 /* RemoteConfigUpdateIntervalSettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49228456270AADE20027A4B6 /* RemoteConfigUpdateIntervalSettingView.swift */; };
 		01F335F02AD10D0B0048AF77 /* AppDelegate+..swift in Sources */ = {isa = PBXBuildFile; fileRef = F9203A25236342820020D57D /* AppDelegate+..swift */; };
@@ -414,6 +415,7 @@
 		8A2BBEA627A03ACB0081EBEF /* ProxySetting.sdef */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = ProxySetting.sdef; sourceTree = "<group>"; };
 		8ACD21BA27A04C7800BC4632 /* ProxySettingCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxySettingCommand.swift; sourceTree = "<group>"; };
 		8ACD21BC27A04ED500BC4632 /* ProxyModeChangeCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyModeChangeCommand.swift; sourceTree = "<group>"; };
+		8B032B8C2CEF5CB900296514 /* UpdateConfigCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateConfigCommand.swift; sourceTree = "<group>"; };
 		A15E90002E5C9A1100C0FFEE /* Task+Sleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Task+Sleep.swift"; sourceTree = "<group>"; };
 		F910AA23240134AF00116E95 /* ProxyGroupMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProxyGroupMenu.swift; sourceTree = "<group>"; };
 		F915A4612366ADEF004840BE /* ClashConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClashConnection.swift; sourceTree = "<group>"; };
@@ -899,6 +901,7 @@
 				8A2BBEA627A03ACB0081EBEF /* ProxySetting.sdef */,
 				8ACD21BA27A04C7800BC4632 /* ProxySettingCommand.swift */,
 				8ACD21BC27A04ED500BC4632 /* ProxyModeChangeCommand.swift */,
+				8B032B8C2CEF5CB900296514 /* UpdateConfigCommand.swift */,
 			);
 			path = AppleScript;
 			sourceTree = "<group>";
@@ -1127,6 +1130,7 @@
 				01F335EB2AD10D0B0048AF77 /* Notification.swift in Sources */,
 				01F335EC2AD10D0B0048AF77 /* ClashMetaConfig.swift in Sources */,
 				01F335ED2AD10D0B0048AF77 /* ProxyModeChangeCommand.swift in Sources */,
+				8B032B8D2CEF5CB900296514 /* UpdateConfigCommand.swift in Sources */,
 				01EF58AC2FF55DEC00432213 /* FileWatcher.swift in Sources */,
 				01BB50B7302F88FB004C38EE /* DashboardTheme.swift in Sources */,
 				01F335EE2AD10D0B0048AF77 /* GeneralSettingViewController.swift in Sources */,

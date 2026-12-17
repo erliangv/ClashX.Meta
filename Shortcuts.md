@@ -49,3 +49,9 @@ ClashX Meta目前仅支持以下功能的AppleScript
 1. 通过 Automator 创建全局快捷键的方式无法直接在桌面使用快捷键，你需要进入任意程序中才能启动快捷键
    
 2. 在任何程序中第一次启用该快捷键都要点击一次确认授权才能启动快捷键
+
+## 重新加载当前配置
+
+`tell application "ClashX Meta" to updateConfig`
+
+这条命令与菜单里的更新配置动作一致，重新加载当前所选配置，不下载远程订阅。
