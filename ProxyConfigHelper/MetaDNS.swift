@@ -14,7 +14,7 @@ class MetaDNS: NSObject {
 	
 	static let savedDNSKey = "ProxyConfigHelper.SavedSystemDNSs"
     var savedDNS = [String: [String]]()
-    let authRef: AuthorizationRef
+    private let authRef: AuthorizationRef?
 
     override init() {
         var auth: AuthorizationRef?
@@ -36,13 +36,19 @@ class MetaDNS: NSObject {
 			self.savedDNS = saved
 		}
 		
-        authRef = auth!
+        // A failed authorization disables DNS writes, not the XPC service.
+        if authErr != noErr, let auth {
+            AuthorizationFree(auth, AuthorizationFlags())
+        }
+        authRef = authErr == noErr ? auth : nil
 
         super.init()
     }
 
     deinit {
-        AuthorizationFree(authRef, AuthorizationFlags())
+        if let authRef {
+            AuthorizationFree(authRef, AuthorizationFlags())
+        }
     }
     
 	@objc func setCustomDNS(_ dns: String) {
@@ -66,6 +72,7 @@ class MetaDNS: NSObject {
 	}
 
     @objc func hijackDNS() {
+        guard authRef != nil else { return }
 		let currentDNS = getAllDns()
 		savedDNS = resolveOriginalDNS(currentDNS)
 		if let data = try? JSONEncoder().encode(savedDNS) {
@@ -78,7 +85,7 @@ class MetaDNS: NSObject {
     }
     
     @objc func revertDNS() {
-		guard savedDNS.count > 0 else { return }
+		guard authRef != nil, !savedDNS.isEmpty else { return }
 		let currentDNS = getAllDns()
 		let resolved = resolveOriginalDNS(currentDNS)
 		updateDNSConfigure(resolved)
@@ -124,7 +131,8 @@ class MetaDNS: NSObject {
 
     private func updateDNSConfigure(_ dnsDic: [String: [String]]) {
 
-        guard let prefRef = SCPreferencesCreateWithAuthorization(
+        guard let authRef,
+              let prefRef = SCPreferencesCreateWithAuthorization(
             nil,
             "com.metacubex.ClashX.ProxyConfigHelper.config" as CFString,
             nil,

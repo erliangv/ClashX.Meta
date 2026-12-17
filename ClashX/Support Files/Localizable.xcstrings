@@ -110,6 +110,16 @@
         }
       }
     },
+    "The privileged helper is missing from this copy of ClashX Meta. Replace the app with a complete copy and reopen it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前 ClashX Meta 安装包缺少系统辅助组件。请用完整安装包替换应用后重新打开。"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {

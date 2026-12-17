@@ -82,6 +82,7 @@ final class PrivilegedHelperManager {
         case installed
         case noFound
         case needUpdate
+        case invalidBundle
     }
 
 	// MARK: Public API
@@ -104,22 +105,41 @@ final class PrivilegedHelperManager {
         let status = await getHelperStatus()
         Logger.log("check result: \(status)", level: .debug)
 
-        if status == .installed {
+        switch status {
+        case .installed:
             isHelperCheckFinishedRelay.accept(true)
             return
-        }
-        if status == .noFound, await openHelperApprovalSettingsIfNeeded() {
+        case .invalidBundle:
+            showInvalidHelperBundle()
             return
+        case .noFound:
+            if await openHelperApprovalSettingsIfNeeded() { return }
+        case .needUpdate:
+            break
         }
 
         // At most one attempt per check. Never re-enter the install alert
         // after authorization was canceled or the helper stayed unavailable.
         guard await notifyInstall() else { return }
-        if await getHelperStatus() == .installed {
+        switch await getHelperStatus() {
+        case .installed:
             isHelperCheckFinishedRelay.accept(true)
-        } else if !(await openHelperApprovalSettingsIfNeeded()) {
-            NSAlert.alert(with: AsyncHelperError.unavailable.localizedDescription)
+        case .invalidBundle:
+            showInvalidHelperBundle()
+        case .noFound, .needUpdate:
+            if !(await openHelperApprovalSettingsIfNeeded()) {
+                NSAlert.alert(with: AsyncHelperError.unavailable.localizedDescription)
+            }
         }
+
+    }
+
+    @MainActor
+    private func showInvalidHelperBundle() {
+        NSAlert.alert(with: NSLocalizedString(
+            "The privileged helper is missing from this copy of ClashX Meta. Replace the app with a complete copy and reopen it.",
+            comment: ""
+        ))
     }
 
 	// MARK: Connection
@@ -134,7 +154,7 @@ final class PrivilegedHelperManager {
         var authRef: AuthorizationRef?
         var authStatus = AuthorizationCreate(nil, nil, [], &authRef)
 
-        guard authStatus == errAuthorizationSuccess else {
+        guard authStatus == errAuthorizationSuccess, authRef != nil else {
             Logger.log("Authorization failed: \(authStatus)", level: .error)
             return .authorizationFail
         }
@@ -158,9 +178,10 @@ final class PrivilegedHelperManager {
 
         var error: Unmanaged<CFError>?
         if SMJobBless(kSMDomainSystemLaunchd, PrivilegedHelperManager.machServiceName as CFString, authRef, &error) == false {
-            let blessError = error!.takeRetainedValue() as Error
-            Logger.log("Bless Error: \(blessError)", level: .error)
-            return .blessError((blessError as NSError).code)
+            let blessError = error?.takeRetainedValue() as NSError?
+            let code = blessError?.code ?? kSMErrorInternalFailure
+            Logger.log("Bless Error: \(code)", level: .error)
+            return .blessError(code)
         }
 
         Logger.log("\(PrivilegedHelperManager.machServiceName) installed successfully", level: .info)
@@ -293,9 +314,10 @@ final class PrivilegedHelperManager {
         let helperURL = helperBundleURL()
         guard
             let helperBundleInfo = CFBundleCopyInfoDictionaryForURL(helperURL as CFURL) as? [String: Any],
-            let helperVersion = helperBundleInfo["CFBundleShortVersionString"] as? String else {
-            Logger.log("check helper status fail")
-            return .noFound
+            let helperVersion = helperBundleInfo["CFBundleShortVersionString"] as? String,
+            !helperVersion.isEmpty else {
+            Logger.log("Bundled privileged helper missing or invalid", level: .error)
+            return .invalidBundle
         }
         
         let helperInstalledURL = helperInstalledURL()
