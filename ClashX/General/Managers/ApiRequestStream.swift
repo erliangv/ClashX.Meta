@@ -164,8 +164,12 @@ final class ApiRequestStream {
 			guard let self, !Task.isCancelled, self.isCurrentStream(type, generation: generation) else { return }
 			self.startStream(for: type)
 		}
-		streamRetryDelays[type] = delay * 2
+		streamRetryDelays[type] = Self.nextStreamRetryDelay(after: delay)
 	}
+
+    private static func nextStreamRetryDelay(after delay: TimeInterval) -> TimeInterval {
+        min(delay * 2, 30)
+    }
 
 	@MainActor
 	func prepareForTermination() {
