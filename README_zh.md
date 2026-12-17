@@ -16,6 +16,8 @@
 - Mihomo Core
 - 支持 Tun 模式
 
+内置 Web 面板随 ClashX Meta 一起更新，不通过面板里的升级按钮更新。
+
 ## 安装
 
 本分支最低支持 **macOS 13 Ventura**。当前构建无法在 macOS 11 Big Sur 或 macOS 12 Monterey 上运行。

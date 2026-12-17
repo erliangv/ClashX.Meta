@@ -9,24 +9,29 @@ import Yams
 class ClashMetaConfig: NSObject {
 	static let initRulePayload = "ClashXMetaInitConfigQWERTYUIOP".lowercased()
 
+    static func bundledDashboardPath() -> String? {
+        let subpath: String
+        switch ConfigManager.webDashboard {
+        case .yacd: subpath = "dashboard/yacd"
+        case .metacubexd: subpath = "dashboard/xd"
+        case .zashboard: subpath = "dashboard/zashboard"
+        }
+        guard let htmlURL = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: subpath) else {
+            return nil
+        }
+        return htmlURL.deletingLastPathComponent().path
+    }
+
     struct Config: Codable {
-        var externalUI: String? = {
-			var subpath = "dashboard/"
-            
-            switch ConfigManager.webDashboard {
-            case .yacd:
-                subpath += "yacd"
-            case .metacubexd:
-                subpath += "xd"
-            case .zashboard:
-                subpath += "zashboard"
-            }
-            
-            guard let htmlPath = Bundle.main.path(forResource: "index", ofType: "html", inDirectory: subpath) else {
-                return nil
-            }
-            return URL(fileURLWithPath: htmlPath).deletingLastPathComponent().path
-        }()
+        var externalUI: String?
+        var externalUIURL: String?
+
+        init() {
+            let bundled = ClashMetaConfig.bundledDashboardPath()
+            externalUI = bundled
+            // Omitting the URL would activate Mihomo's default dashboard download.
+            externalUIURL = bundled == nil ? nil : ""
+        }
 
         var externalController = "127.0.0.1:9090"
         var externalControllerUnix: String?
@@ -60,6 +65,7 @@ class ClashMetaConfig: NSObject {
             case externalController = "external-controller",
                  externalControllerUnix = "external-controller-unix",
                  externalUI = "external-ui",
+                 externalUIURL = "external-ui-url",
                  mixedPort = "mixed-port",
                  port,
                  socksPort = "socks-port",

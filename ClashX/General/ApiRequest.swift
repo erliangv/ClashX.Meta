@@ -127,27 +127,10 @@ class ApiRequest {
     }
 
     static func requestConfigUpdate(configName: String) async -> ErrorString? {
-        guard let path = await findConfigPath(configName: configName) else {
-            return "icloud error"
+        guard let path = await ConfigOverride.shared.composeConfig(configName: configName) else {
+            return "compose config failed"
         }
-
-        guard ICloudManager.shared.useICloudRelay.value else {
-            return await requestConfigUpdate(configPath: path).diagnostic
-        }
-
-        #warning("icloud operation not permitted")
-
-        let tempPath = Paths.localConfigPath(for: kSafeConfigName)
-
-        try? FileManager.default.removeItem(atPath: tempPath)
-
-        do {
-            try FileManager.default.copyItem(atPath: path, toPath: tempPath)
-        } catch {
-            return "clashx_meta_config error \(error)"
-        }
-
-        return await requestConfigUpdate(configPath: tempPath).diagnostic
+        return await requestConfigUpdate(configPath: path).diagnostic
     }
 
     // Mihomo's non-forced config reload intentionally retains its existing listeners.

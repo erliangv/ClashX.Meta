@@ -79,10 +79,29 @@ final class ConfigOverride {
         yaml["mode"] = .init(mode.rawValue)
         yaml["log-level"] = .init(logLevel.rawValue)
 
+        Self.applyBundledDashboardPolicy(
+            &yaml,
+            isLocalBundledDashboard: RemoteControlManager.selectConfig == nil &&
+                ClashMetaConfig.bundledDashboardPath() != nil
+        )
         Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
         applySnifferOverride(&yaml)
         Self.normalizeLegacyDNSEnable(&yaml)
         Self.applyTunOverride(&yaml, enable: tunEnable)
+    }
+
+    static func applyBundledDashboardPolicy(_ yaml: inout Node, isLocalBundledDashboard: Bool) {
+        guard isLocalBundledDashboard else { return }
+        for key in ["external-ui", "external-ui-url"] {
+            if let node = yaml[key], node.null == nil,
+               let value = node.string, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // An explicitly configured dashboard belongs to the profile.
+                return
+            }
+        }
+        // Profile reload resets the updater, but the static HTTP route still
+        // serves the bundled files. Prevent a "successful" update elsewhere.
+        yaml["external-ui-url"] = .init("", .implicit, .doubleQuoted)
     }
 
     static func applyProxyPortOverride(_ yaml: inout Node, preferred: Int?) {
