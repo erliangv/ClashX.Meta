@@ -282,10 +282,15 @@ class MetaTask: NSObject {
         }
 
         let timeoutTask = Task {
-            try? await Task.sleep(seconds: 30)
+            do {
+                try await Task.sleep(seconds: 30)
+            } catch {
+                return
+            }
             guard await state.markFinished() else { return }
-            let logs = await state.logsString()
-            continuation.yield(encodeServerResult(with: logs))
+            // A process that has not answered the authenticated readiness check
+            // is not started. Success JSON is reserved for the probe paths.
+            continuation.yield("Timed out waiting for the Mihomo controller to become ready.")
             continuation.finish()
         }
 

@@ -327,7 +327,9 @@ actor ClashProcess {
 				ProxyConfigHelperMessages.StartMeta(path: launchPath,
 				                                   confPath: kConfigFolderPath,
 				                                   confFilePath: config.path,
-				                                   confJSON: confJSON)
+				                                   confJSON: confJSON),
+                // Let the helper return its 30-second readiness result.
+                timeout: 40
 			)
 		} catch {
 			Logger.log("helperNotFound, startMeta failed", level: .error)

@@ -86,8 +86,8 @@ final class PrivilegedHelperManager {
 
 	// MARK: Public API
 
-    func request<Message: ProxyConfigHelperXPCMessage>(_ message: Message) async throws -> Message.Response {
-        try await performAsyncRequest(message)
+    func request<Message: ProxyConfigHelperXPCMessage>(_ message: Message, timeout: TimeInterval? = nil) async throws -> Message.Response {
+        try await performAsyncRequest(message, timeout: timeout)
     }
 
     func request<Message>(_ message: Message) async throws where Message: ProxyConfigHelperXPCMessage, Message.Response == ProxyConfigHelperExplicitSuccess {
@@ -228,7 +228,7 @@ final class PrivilegedHelperManager {
         return (helper, connection)
     }
 
-    private func performAsyncRequest<Message: ProxyConfigHelperXPCMessage>(_ message: Message) async throws -> Message.Response {
+    private func performAsyncRequest<Message: ProxyConfigHelperXPCMessage>(_ message: Message, timeout: TimeInterval? = nil) async throws -> Message.Response {
         let (helper, connection) = try helperProxy()
 
         let requestData: Data
@@ -273,7 +273,7 @@ final class PrivilegedHelperManager {
                 }
             }
 
-            let timeoutTask = Task { [requestTimeout] in
+            let timeoutTask = Task { [requestTimeout = timeout ?? requestTimeout] in
                 do {
                     try await Task.sleep(seconds: requestTimeout)
                 } catch {
