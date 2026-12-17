@@ -27,14 +27,8 @@ private actor ICloudFileSystem {
     }
 
     func getConfigFilesList() -> [String] {
-        guard let documentsURL = getDocumentsURL(),
-              let fileURLs = try? FileManager.default.contentsOfDirectory(atPath: documentsURL.path) else {
-            return []
-        }
-
-        return fileURLs
-            .filter { String($0.split(separator: ".").last ?? "") == "yaml" }
-            .map { $0.split(separator: ".").dropLast().joined(separator: ".") }
+        guard let documentsURL = getDocumentsURL() else { return [] }
+        return (try? ConfigManager.configNames(in: documentsURL)) ?? []
     }
 
     func ensureDefaultConfigIfNeeded(sampleConfigPath: String, defaultConfigPath: String) -> Bool {

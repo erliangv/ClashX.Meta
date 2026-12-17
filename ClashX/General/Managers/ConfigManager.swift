@@ -182,13 +182,29 @@ class ConfigManager {
 
 extension ConfigManager {
     static func getConfigFilesList() -> [String] {
-        do {
-            let fileURLs = try FileManager.default.contentsOfDirectory(atPath: kConfigFolderPath)
-            return fileURLs
-                .filter { String($0.split(separator: ".").last ?? "") == "yaml" }
-                .map { $0.split(separator: ".").dropLast().joined(separator: ".") }
-        } catch {
-            return ["config"]
+        let folder = URL(fileURLWithPath: kConfigFolderPath, isDirectory: true)
+        return (try? configNames(in: folder)) ?? ["config"]
+    }
+
+    static func configNames(in folder: URL) throws -> [String] {
+        let files = try FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        )
+        return files.compactMap { file in
+            guard file.pathExtension == "yaml",
+                  let properties = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+                return nil
+            }
+            if properties.isRegularFile != true {
+                guard properties.isSymbolicLink == true,
+                      (try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                    return nil
+                }
+            }
+            // Drop only the extension: "work..test.yaml" must still resolve
+            // to that exact file when chosen from the menu.
+            return file.deletingPathExtension().lastPathComponent
         }
     }
 }
