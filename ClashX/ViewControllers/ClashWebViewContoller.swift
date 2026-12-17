@@ -186,16 +186,19 @@ extension ClashWebViewContoller: WKUIDelegate, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {}
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        Logger.log("[dashboard] load request \(String(describing: navigationAction.request.url?.absoluteString))", level: .debug)
+        // Dashboard URLs may contain controller credentials. Never log them.
+        Logger.log("[dashboard] navigation requested", level: .debug)
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Logger.log("[dashboard] didFinish \(String(describing: navigation))", level: .info)
+        Logger.log("[dashboard] navigation finished", level: .info)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Logger.log("[dashboard] \(String(describing: navigation)) error: \(error)", level: .error)
+        let failure = error as NSError
+        // NSError descriptions and userInfo may also contain the request URL.
+        Logger.log("[dashboard] navigation failed: \(failure.domain) (\(failure.code))", level: .error)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
