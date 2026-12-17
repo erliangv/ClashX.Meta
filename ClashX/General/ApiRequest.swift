@@ -12,6 +12,7 @@ import SwiftyJSON
 import Foundation
 import NIOHTTP1
 import NIOCore
+import Yams
 
 typealias ErrorString = String
 
@@ -49,6 +50,7 @@ class ApiRequest {
         parameters: [String: Any]? = nil,
         encoding: ApiParameterEncoding = .default,
         requiresCoreRunning: Bool = true,
+        requiresLocalCore: Bool = false,
         timeout: TimeAmount? = nil
     ) async -> ApiRequestTransport.Handle {
         await ApiRequestTransport.req(
@@ -57,6 +59,7 @@ class ApiRequest {
             parameters: parameters,
             encoding: encoding,
             requiresCoreRunning: requiresCoreRunning,
+            requiresLocalCore: requiresLocalCore,
             timeout: timeout
         )
     }
@@ -147,18 +150,62 @@ class ApiRequest {
         return await requestConfigUpdate(configPath: tempPath)
     }
 
+    // Mihomo's non-forced config reload intentionally retains its existing listeners.
+    // Apply the profile's LAN settings without resetting the resolved proxy ports.
+    private static func lanSettings(forConfigAt path: String) -> [String: Any]? {
+        guard let yaml = try? String(contentsOfFile: path, encoding: .utf8),
+              let profile = try? Yams.load(yaml: yaml) as? [String: Any] else { return nil }
+
+        func setting<T>(_ key: String, default fallback: T) -> T? {
+            guard let value = profile[key], !(value is NSNull) else { return fallback }
+            return value as? T
+        }
+        guard let allow = setting("allow-lan", default: false),
+              let bind = setting("bind-address", default: "*"),
+              let allowed = setting("lan-allowed-ips", default: ["0.0.0.0/0", "::/0"]),
+              let denied = setting("lan-disallowed-ips", default: [String]()),
+              let skipAuth = setting("skip-auth-prefixes", default: [String]()) else { return nil }
+
+        return [
+            "allow-lan": allow,
+            "bind-address": bind,
+            "lan-allowed-ips": allowed,
+            "lan-disallowed-ips": denied,
+            "skip-auth-prefixes": skipAuth
+        ]
+    }
+
     static func requestConfigUpdate(configPath: String) async -> ErrorString? {
         let placeHolderErrorDesp = "Error occoured, Please try to fix it by restarting ClashX. "
+        let lanParameters: [String: Any]?
+        if RemoteControlManager.selectConfig == nil {
+            guard let parameters = lanSettings(forConfigAt: configPath) else {
+                return "Unable to read local configuration for LAN settings."
+            }
+            lanParameters = parameters
+        } else {
+            lanParameters = nil
+        }
 
         let response = await req(
                 "/configs",
                 method: .PUT,
                 parameters: ["Path": configPath],
-                encoding: .json
+                encoding: .json,
+                requiresLocalCore: lanParameters != nil
             )
             .response
 
         if response.httpResponse?.statusCode == 204 {
+            guard let lanParameters else { return nil }
+            let lan = await req("/configs", method: .PATCH, parameters: lanParameters, encoding: .json,
+                                requiresLocalCore: true)
+                .validate()
+                .response
+            if let error = lan.error {
+                Logger.log("Apply profile LAN settings failed: \(error.localizedDescription)", level: .error)
+                return error.localizedDescription
+            }
             return nil
         }
 

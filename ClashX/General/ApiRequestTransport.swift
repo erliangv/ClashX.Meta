@@ -30,6 +30,7 @@ enum ApiRequestTransport {
 
     private enum RequestError: LocalizedError {
         case coreNotRunning
+        case localCoreRequired
         case missingUnixSocketPath
         case invalidURL
         case invalidResponse
@@ -40,6 +41,8 @@ enum ApiRequestTransport {
             switch self {
             case .coreNotRunning:
                 return "Core is not running"
+            case .localCoreRequired:
+                return "The local core is no longer selected."
             case .missingUnixSocketPath:
                 return "Unix socket path is not configured"
             case .invalidURL:
@@ -145,6 +148,7 @@ enum ApiRequestTransport {
 		parameters: [String: Any]? = nil,
 		encoding: ApiParameterEncoding = .default,
 		requiresCoreRunning: Bool = true,
+		requiresLocalCore: Bool = false,
 		timeout: TimeAmount? = nil
 	) async -> Handle {
 		let isCoreRunning = await MainActor.run {
@@ -156,6 +160,9 @@ enum ApiRequestTransport {
 		}
 
 		let isLocal = RemoteControlManager.selectConfig == nil
+        if requiresLocalCore && !isLocal {
+            return Handle(backend: .failure(RequestError.localCoreRequired), shouldValidate: false, timeout: timeout)
+        }
 		let baseURL = isLocal ? localRequestBaseURL : ConfigManager.apiUrl
 		let socketPath: String?
 
