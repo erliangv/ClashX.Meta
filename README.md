@@ -36,6 +36,21 @@ You can download from the [Release](https://github.com/MetaCubeX/Clash.Meta/rele
 
 - Build and run.
 
+### Package a DMG locally
+
+On macOS, package an app you have already built or archived:
+
+```sh
+./scripts/package-dmg.sh "archive/ClashX.xcarchive"
+# Or provide the built app and an explicit destination:
+./scripts/package-dmg.sh "/path/to/ClashX Meta.app" "ClashX Meta.dmg"
+```
+
+The default output is `ClashX Meta.dmg` in the current directory. The image contains
+the app and an Applications shortcut; the script will not overwrite an existing
+file. It preserves the input app, does not sign or notarize the image, and does
+not alter the ZIP release or Sparkle update process.
+
 ## Config
 
 The default configuration directory is `$HOME/.config/clash.meta`

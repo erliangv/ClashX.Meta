@@ -34,6 +34,19 @@
 
 - 编译并运行。
 
+### 本地打包 DMG
+
+在 macOS 上，可以把已构建的应用或 Xcode 归档打包成 DMG：
+
+```sh
+./scripts/package-dmg.sh "archive/ClashX.xcarchive"
+# 也可以直接传入 .app 并指定输出：
+./scripts/package-dmg.sh "/path/to/ClashX Meta.app" "ClashX Meta.dmg"
+```
+
+默认输出到当前目录下的 `ClashX Meta.dmg`，包含应用和「应用程序」快捷入口。
+脚本不会覆盖已有文件，不会重新签名输入应用或对镜像签名、公证，也不改变 ZIP 发布和 Sparkle 更新流程。
+
 ## 配置
 
 默认配置目录是 `$HOME/.config/clash.meta`
