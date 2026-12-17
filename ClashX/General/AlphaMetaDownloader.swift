@@ -153,34 +153,49 @@ class AlphaMetaDownloader: NSObject {
     }
 
     static func checksumString(_ assets: [ReleasesResp.Asset], asset: ReleasesResp.Asset) async throws -> String {
-        
-		guard let checksumsAsset = assets.first(where: { $0.name == "checksums.txt" }),
-		      let url = URL(string: checksumsAsset.downloadUrl) else {
-			throw AlphaMetaError.checksumsNotFound
-		}
-        
+        guard let checksumsAsset = assets.first(where: { $0.name == "checksums.txt" }),
+              let url = URL(string: checksumsAsset.downloadUrl) else {
+            throw AlphaMetaError.checksumsNotFound
+        }
+
+        let data: Data
         do {
-            let urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
-            let (data, _) = try await URLSession.shared.data(for: urlRequest)
-            let str = String(data: data, encoding: .utf8)?
-                .split(separator: "\n")
-                .first(where: { $0.contains(asset.name) })?
-                .split(separator: " ").first
-            
-			if let str {
-				return String(str)
-			} else {
-				Logger.log("Decode checksums.txt failed", level: .debug)
-				throw AlphaMetaError.parseChecksumFailed
-			}
-		} catch {
-            if case AlphaMetaError.parseChecksumFailed = error {
-                throw error
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
+            let (downloaded, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw AlphaMetaError.downloadChecksumFailed
             }
-			throw AlphaMetaError.downloadChecksumFailed
-		}
-	}
-    
+            data = downloaded
+        } catch {
+            throw AlphaMetaError.downloadChecksumFailed
+        }
+
+        guard let manifest = String(data: data, encoding: .utf8),
+              let checksum = checksum(for: asset.name, in: manifest) else {
+            throw AlphaMetaError.parseChecksumFailed
+        }
+        return checksum
+    }
+
+    static func checksum(for filename: String, in manifest: String) -> String? {
+        var matchingHash: String?
+        for line in manifest.split(whereSeparator: \.isNewline) {
+            let columns = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard columns.count == 2 else { continue }
+            var name = columns[1].trimmingCharacters(in: .whitespaces)
+            if name.hasPrefix("*") { name.removeFirst() }
+            if name.hasPrefix("./") { name.removeFirst(2) }
+            guard name == filename else { continue }
+
+            let digest = columns[0].lowercased()
+            guard digest.utf8.count == 64,
+                  digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  matchingHash == nil || matchingHash == digest else { return nil }
+            matchingHash = digest
+        }
+        return matchingHash
+    }
+
 	static func checkVersion(_ asset: ReleasesResp.Asset) throws -> ReleasesResp.Asset {
 		guard let path = Paths.alphaCorePath()?.path else {
 			throw AlphaMetaError.unknownError
