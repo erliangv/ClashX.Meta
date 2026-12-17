@@ -127,9 +127,10 @@ actor ClashProcess {
             return (nil, "Unable to make the internal Meta Core executable.")
         }
 
-        if let version = verifyCoreFile(corePath.path) {
-            Logger.log("version: \(version.version)")
+        guard let version = verifyCoreFile(corePath.path) else {
+            return (nil, "The internal Meta Core did not pass its version check.")
         }
+        Logger.log("version: \(version.version)")
         return (corePath.path, nil)
 	}
 	
