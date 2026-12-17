@@ -95,18 +95,7 @@ actor ClashProcess {
 	
 	private var coreState: CoreState = .stopped
 	private weak var delegate: (any ClashProcessDelegate)?
-	private var cachedLaunchPath: (path: String?, err: String?)?
 	private var startTask: Task<Void, Never>?
-
-	private func loadLaunchPath() -> (path: String?, err: String?) {
-		if let cachedLaunchPath {
-			return cachedLaunchPath
-		}
-
-		let launchPath = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
-		cachedLaunchPath = launchPath
-		return launchPath
-	}
 
 	private static func resolveLaunchPath(md5: String) -> (path: String?, err: String?) {
 		Logger.log("Get launchPath")
@@ -181,7 +170,9 @@ actor ClashProcess {
 		await MainActor.run {
 			ConfigManager.shared.kernelState = .checkingLaunchPath
 		}
-		let paths = loadLaunchPath()
+		// Re-resolve on every start attempt: the user may have repaired
+        // the core file or changed which core to run after a failure.
+        let paths = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
 		guard let launchPath = paths.path else {
 			coreState = .stopped
 			await MainActor.run {
