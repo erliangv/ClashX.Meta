@@ -164,6 +164,23 @@ class RemoteConfigManager {
         }
     }
 
+    static func subscriptionUserAgent(custom: String?, appVersion: String) -> String {
+        if let custom = custom?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty, custom.rangeOfCharacter(from: .controlCharacters) == nil {
+            return custom
+        }
+
+        // Subscription servers can select their response format using this header.
+        // Identify the actual client instead of relying on URLSession's platform default.
+        let product = "ClashX Meta"
+        let version = appVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !version.isEmpty, version.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                || $0 == 45 || $0 == 46 || $0 == 95
+        }) else { return product }
+        return "\(product)/\(version)"
+    }
+
     private static func getRemoteConfigData(
         config: RemoteConfigModel,
         session: URLSession = .shared
@@ -176,10 +193,10 @@ class RemoteConfigManager {
 
         do {
             var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
-            if let userAgent = config.userAgent?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !userAgent.isEmpty, userAgent.rangeOfCharacter(from: .newlines) == nil {
-                urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            }
+            urlRequest.setValue(
+                subscriptionUserAgent(custom: config.userAgent, appVersion: AppVersionUtil.currentVersion),
+                forHTTPHeaderField: "User-Agent"
+            )
             let (data, response) = try await session.data(for: urlRequest)
             guard let http = response as? HTTPURLResponse else { return .failure(.transport) }
             // An HTTP error page or a partial response must not reach the YAML verifier.
