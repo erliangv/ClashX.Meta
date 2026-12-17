@@ -87,8 +87,6 @@ class RemoteConfigManager {
     }
 
     func updateCheck(ignoreTimeLimit: Bool = false, showNotification: Bool = false) async {
-        let currentConfigName = ConfigManager.selectConfigName
-
         await withTaskGroup(of: Void.self) { group in
             configs.forEach { config in
                 guard !config.updating else { return }
@@ -99,12 +97,11 @@ class RemoteConfigManager {
                     return
                 }
                 Logger.log("[Auto Upgrade] Requesting \(config.name)")
-                let isCurrentConfig = config.name == currentConfigName
                 config.updating = true
                 group.addTask { [weak self, weak config] in
                     guard let self, let config else { return }
                     let error = await RemoteConfigManager.updateConfig(config: config)
-                    await self.handleUpdateCheckResult(for: config, isCurrentConfig: isCurrentConfig, error: error, showNotification: showNotification)
+                    await self.handleUpdateCheckResult(for: config, error: error, showNotification: showNotification)
                 }
             }
         }
@@ -114,7 +111,6 @@ class RemoteConfigManager {
 
     @MainActor
     private func handleUpdateCheckResult(for config: RemoteConfigModel,
-                                         isCurrentConfig: Bool,
                                          error: String?,
                                          showNotification: Bool) async {
         config.updating = false
@@ -122,7 +118,7 @@ class RemoteConfigManager {
             config.updateTime = Date()
         }
 
-        guard isCurrentConfig else {
+        guard config.name == ConfigManager.selectConfigName else {
             Logger.log("[Auto Upgrade] Finish \(config.name) result: \(error ?? "succeed")")
             return
         }
@@ -141,7 +137,10 @@ class RemoteConfigManager {
             UserNotificationCenter.shared.post(title: NSLocalizedString("Remote Config Update", comment: ""), info: info)
         }
 
-        await ConfigReloadManager.shared.updateConfig(showNotification: false)
+        await ConfigReloadManager.shared.updateConfig(
+            showNotification: false,
+            onlyIfSelected: config.name
+        )
         Logger.log("[Auto Upgrade] Finish \(config.name) result: \(error ?? "succeed")")
     }
 

@@ -52,9 +52,15 @@ final class ConfigReloadManager {
     }
 
     @discardableResult
-    func updateConfig(configName: String? = nil, showNotification: Bool = true) async -> ErrorString? {
+    func updateConfig(
+        configName: String? = nil,
+        showNotification: Bool = true,
+        onlyIfSelected expectedConfig: String? = nil
+    ) async -> ErrorString? {
+        guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         await AppDelegate.shared.startProxyCore()
-        guard ConfigManager.shared.kernelState.isOperational else { return nil }
+        guard ConfigManager.shared.kernelState.isOperational,
+              expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
 
         let config = configName ?? ConfigManager.selectConfigName
 
@@ -64,6 +70,8 @@ final class ConfigReloadManager {
             return "compose config failed"
         }
 
+        // A background update must not reload a different profile chosen during I/O.
+        guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         let err = await ApiRequest.requestConfigUpdate(configPath: composedPath)
         if let err {
             UpdateConfigAction.showError(text: err, configName: config)
