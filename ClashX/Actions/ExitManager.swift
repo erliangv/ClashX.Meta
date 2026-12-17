@@ -173,18 +173,35 @@ final class ExitManager {
     }
 
     private func performProxyCleanup(forceDisable: Bool, timeout: TimeInterval) async -> Bool {
-        await withTaskGroup(of: Bool.self, returning: Bool.self) { group in
-            group.addTask {
-                await ProxyManager.shared.disableAllProxiesForTermination(force: forceDisable)
-                return true
-            }
-            group.addTask {
-                try? await Task.sleep(seconds: timeout)
-                return false
-            }
-            let result = await group.next() ?? false
-            group.cancelAll()
-            return result
+        await Self.waitForProxyCleanup(timeout: timeout) {
+            await ProxyManager.shared.disableAllProxiesForTermination(force: forceDisable)
         }
+    }
+
+    private static func waitForProxyCleanup(
+        timeout: TimeInterval,
+        cleanup: @escaping @MainActor () async -> Void
+    ) async -> Bool {
+        // A task group waits for cancelled children at scope exit. The helper request
+        // can outlive cancellation, so this race must not join the cleanup task.
+        let (results, completion) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        Task {
+            await cleanup()
+            completion.yield(true)
+        }
+        let timeoutTask = Task {
+            do {
+                try await Task.sleep(seconds: timeout)
+                completion.yield(false)
+            } catch {
+                // Cleanup already returned; do not publish a timeout.
+            }
+        }
+        defer {
+            timeoutTask.cancel()
+            completion.finish()
+        }
+        var iterator = results.makeAsyncIterator()
+        return await iterator.next() ?? false
     }
 }
