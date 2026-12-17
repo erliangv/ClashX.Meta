@@ -11,7 +11,7 @@ import SystemConfiguration
 
 class MetaDNS: NSObject {
 	private var customDNS = "8.8.8.8"
-	
+
 	static let savedDNSKey = "ProxyConfigHelper.SavedSystemDNSs"
     var savedDNS = [String: [String]]()
     private let authRef: AuthorizationRef?
@@ -29,13 +29,13 @@ class MetaDNS: NSObject {
         if auth == nil {
             NSLog("Error: No authorization has been granted to modify network configuration.")
         }
-		
-		
+
+
 		if let data = UserDefaults.standard.data(forKey: MetaDNS.savedDNSKey),
 		   let saved = try? JSONDecoder().decode([String: [String]].self, from: data) {
 			self.savedDNS = saved
 		}
-		
+
         // A failed authorization disables DNS writes, not the XPC service.
         if authErr != noErr, let auth {
             AuthorizationFree(auth, AuthorizationFlags())
@@ -50,149 +50,232 @@ class MetaDNS: NSObject {
             AuthorizationFree(authRef, AuthorizationFlags())
         }
     }
-    
+
 	@objc func setCustomDNS(_ dns: String) {
 		customDNS = dns
 	}
 
-	/// Resolve the true original DNS per service based on current system DNS and saved DNS.
-	/// If system DNS matches customDNS (hijacked) and savedDNS is valid → trust savedDNS.
-	/// Otherwise trust the system value (savedDNS is corrupted / missing / all match).
-	private func resolveOriginalDNS(_ currentDNS: [String: [String]]) -> [String: [String]] {
-		var resolved = [String: [String]]()
-		for (serviceID, sysDNS) in currentDNS {
-			let saved = savedDNS[serviceID]
-			if sysDNS == [customDNS], let saved, saved != [customDNS] {
-				resolved[serviceID] = saved
-			} else {
-				resolved[serviceID] = sysDNS
-			}
-		}
-		return resolved
-	}
+    enum DNSPreferencesError: LocalizedError {
+        case unavailable, busy, servicesUnavailable, invalidConfiguration, stage, commit, apply
 
-    @objc func hijackDNS() {
-        guard authRef != nil else { return }
-		let currentDNS = getAllDns()
-		savedDNS = resolveOriginalDNS(currentDNS)
-		if let data = try? JSONEncoder().encode(savedDNS) {
-			UserDefaults.standard.set(data, forKey: MetaDNS.savedDNSKey)
-		}
-		let alreadyHijacked = currentDNS.allSatisfy { $0.value == [customDNS] }
-		guard !alreadyHijacked else { return }
-		let dnsDic = currentDNS.reduce(into: [:]) { $0[$1.key] = [customDNS] }
-		updateDNSConfigure(dnsDic)
-    }
-    
-    @objc func revertDNS() {
-		guard authRef != nil, !savedDNS.isEmpty else { return }
-		let currentDNS = getAllDns()
-		let resolved = resolveOriginalDNS(currentDNS)
-		updateDNSConfigure(resolved)
-		savedDNS.removeAll()
-		UserDefaults.standard.removeObject(forKey: MetaDNS.savedDNSKey)
-    }
-    
-    func getAllDns() -> [String: [String]] {
-        var re = [String: [String]]()
-        
-        guard let prefs = SCPreferencesCreate(nil, "com.metacubex.ClashX.ProxyConfigHelper.preferences" as CFString, nil),
-              let values = SCPreferencesGetValue(prefs, kSCPrefNetworkServices) as? [String: AnyObject] else {
-            return re
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: return "Could not open authorized DNS settings."
+            case .busy: return "DNS settings are currently locked."
+            case .servicesUnavailable: return "Could not find every affected network service in the current network location."
+            case .invalidConfiguration: return "Could not read a network service’s DNS settings."
+            case .stage: return "Could not stage DNS changes."
+            case .commit: return "Could not save DNS changes."
+            case .apply: return "Could not apply DNS changes."
+            }
         }
-        
-        values.reduce(into: [:]) {
-            $0[$1.key] = $1.value.value(forKeyPath: "Interface.Hardware") as? String
-        }.filter {
-            ["AirPort", "Wi-Fi", "Ethernet"].contains($0.value)
-        }.forEach {
-            re[$0.key] = getDNSForServiceID($0.key)
+    }
+
+    @discardableResult
+    func hijackDNS() throws -> Bool {
+        try withLockedPreferences { preferences in
+            let protocols = try dnsProtocols(in: preferences, required: nil)
+            var originalDNS = savedDNS
+            var changes = [String: [String]]()
+            for (id, service) in protocols {
+                let current = try Self.configuredDNS(in: service.configuration)
+                guard current != [customDNS] else { continue }
+                originalDNS[id] = current
+                changes[id] = [customDNS]
+            }
+            guard !changes.isEmpty else { return false }
+
+            // Persist the complete snapshot before making any changes. Services
+            // from another network location must not be dropped on a new enable.
+            let data = try JSONEncoder().encode(originalDNS)
+            UserDefaults.standard.set(data, forKey: Self.savedDNSKey)
+            savedDNS = originalDNS
+            try Self.writeChanges(changes,
+                                  stage: { try Self.stageDNS($1, for: $0, in: protocols) },
+                                  commit: { try Self.commit(preferences) },
+                                  apply: { try Self.apply(preferences) })
+            return true
         }
-        
-        return re
     }
-    
-    func getDNSForServiceID(_ serviceID:String) -> [String] {
-        let serviceSetupDNSKey = "Setup:/Network/Service/\(serviceID)/DNS" as CFString
-        let dynmaicStore =  SCDynamicStoreCreate(kCFAllocatorSystemDefault, "com.metacubex.ClashX.ProxyConfigHelper.dns" as CFString, nil, nil)
-        
-        return SCDynamicStoreCopyValue(dynmaicStore, serviceSetupDNSKey)?[kSCPropNetDNSServerAddresses] as? [String] ?? []
+
+    @discardableResult
+    func revertDNS() throws -> Bool {
+        guard !savedDNS.isEmpty else { return false }
+
+        var remainingSnapshot = savedDNS
+        let restored = try withLockedPreferences { preferences in
+            let protocols = try dnsProtocols(in: preferences, required: Set(remainingSnapshot.keys))
+            return try Self.restoreSnapshot(
+                &remainingSnapshot,
+                appliedDNS: [customDNS],
+                read: { id in
+                    guard let service = protocols[id] else { throw DNSPreferencesError.servicesUnavailable }
+                    return try Self.configuredDNS(in: service.configuration)
+                },
+                stage: { try Self.stageDNS($1, for: $0, in: protocols) },
+                commit: { try Self.commit(preferences) },
+                apply: { try Self.apply(preferences) }
+            )
+        }
+
+        // A failed read, stage, commit or apply never reaches this point.
+        savedDNS = remainingSnapshot
+        UserDefaults.standard.removeObject(forKey: Self.savedDNSKey)
+        return restored
     }
-    
-    
+
+    static func restoreSnapshot(
+        _ snapshot: inout [String: [String]],
+        appliedDNS: [String],
+        read: (String) throws -> [String],
+        stage: (String, [String]) throws -> Void,
+        commit: () throws -> Void,
+        apply: () throws -> Void
+    ) throws -> Bool {
+        guard !snapshot.isEmpty else { return false }
+
+        var changes = [String: [String]]()
+        var requiresApply = false
+        for id in snapshot.keys.sorted() {
+            guard let original = snapshot[id] else { continue }
+            let current = try read(id)
+            if current == original {
+                // A previous commit may have succeeded and its apply failed.
+                // Confirm apply even if the persisted value is already restored.
+                requiresApply = true
+            } else if current == appliedDNS {
+                changes[id] = original
+            }
+            // Otherwise something else owns this service's DNS. Leave it alone.
+        }
+
+        try writeChanges(changes, stage: stage, commit: commit, apply: apply,
+                         applyIfUnchanged: requiresApply)
+        snapshot.removeAll()
+        return requiresApply || !changes.isEmpty
+    }
+
+    private static func writeChanges(
+        _ changes: [String: [String]],
+        stage: (String, [String]) throws -> Void,
+        commit: () throws -> Void,
+        apply: () throws -> Void,
+        applyIfUnchanged: Bool = false
+    ) throws {
+        for id in changes.keys.sorted() {
+            if let dns = changes[id] { try stage(id, dns) }
+        }
+        if !changes.isEmpty { try commit() }
+        if !changes.isEmpty || applyIfUnchanged { try apply() }
+    }
+
+    private func withLockedPreferences<T>(_ body: (SCPreferences) throws -> T) throws -> T {
+        guard let authRef, let preferences = SCPreferencesCreateWithAuthorization(
+            nil, "com.metacubex.ClashX.ProxyConfigHelper.config" as CFString, nil, authRef
+        ) else { throw DNSPreferencesError.unavailable }
+
+        // Do not hang the helper's main actor behind another settings writer.
+        guard SCPreferencesLock(preferences, false) else { throw DNSPreferencesError.busy }
+        defer { SCPreferencesUnlock(preferences) }
+        SCPreferencesSynchronize(preferences)
+        return try body(preferences)
+    }
+
+    private struct DNSService {
+        let dnsProtocol: SCNetworkProtocol
+        let configuration: [String: Any]
+    }
+
+    private func dnsProtocols(
+        in preferences: SCPreferences,
+        required: Set<String>?
+    ) throws -> [String: DNSService] {
+        guard let currentSet = SCNetworkSetCopyCurrent(preferences),
+              let services = SCNetworkSetCopyServices(currentSet) as? [SCNetworkService],
+              let settings = SCPreferencesGetValue(preferences, kSCPrefNetworkServices) as? [String: Any]
+        else { throw DNSPreferencesError.servicesUnavailable }
+
+        var protocols = [String: DNSService]()
+        for service in services {
+            guard let id = SCNetworkServiceGetServiceID(service) as? String else {
+                throw DNSPreferencesError.servicesUnavailable
+            }
+            if let required, !required.contains(id) { continue }
+
+            guard let serviceSettings = settings[id] as? [String: Any] else {
+                throw DNSPreferencesError.invalidConfiguration
+            }
+            if required == nil {
+                guard let interface = serviceSettings["Interface"] as? [String: Any],
+                      let hardware = interface["Hardware"] as? String,
+                      ["AirPort", "Wi-Fi", "Ethernet"].contains(hardware) else { continue }
+            }
+
+            // The API's protocol configuration getter returns nil for both an
+            // effectively empty configuration and an error. Read the raw entity
+            // under the lock so a present empty DHCP dictionary stays distinct.
+            let dnsProtocol = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS)
+            guard let configuration = try Self.rawDNSConfiguration(
+                serviceSettings[kSCNetworkProtocolTypeDNS as String],
+                protocolExists: dnsProtocol != nil,
+                required: required != nil || savedDNS[id] != nil
+            ), let dnsProtocol else { continue }
+            protocols[id] = DNSService(dnsProtocol: dnsProtocol, configuration: configuration)
+        }
+
+        // A service not in the current location may return later. Never silently
+        // discard its snapshot or partially restore the current location.
+        if let required, required != Set(protocols.keys) {
+            throw DNSPreferencesError.servicesUnavailable
+        }
+        return protocols
+    }
+
+    static func rawDNSConfiguration(_ entity: Any?, protocolExists: Bool, required: Bool) throws -> [String: Any]? {
+        guard protocolExists else {
+            if required || entity != nil { throw DNSPreferencesError.invalidConfiguration }
+            return nil
+        }
+        guard let entity else { return [:] } // A present protocol can use default DHCP settings.
+        guard let configuration = entity as? [String: Any] else { throw DNSPreferencesError.invalidConfiguration }
+        return configuration
+    }
+
+    static func configuredDNS(in configuration: [String: Any]) throws -> [String] {
+        let key = kSCPropNetDNSServerAddresses as String
+        guard let addresses = configuration[key] else { return [] }
+        guard let dns = addresses as? [String] else { throw DNSPreferencesError.invalidConfiguration }
+        return dns
+    }
+
+    private static func stageDNS(_ dns: [String], for id: String, in protocols: [String: DNSService]) throws {
+        guard let service = protocols[id] else { throw DNSPreferencesError.servicesUnavailable }
+        let config = stagedDNSConfiguration(service.configuration, dns: dns)
+        guard SCNetworkProtocolSetConfiguration(service.dnsProtocol, config as CFDictionary)
+        else { throw DNSPreferencesError.stage }
+    }
+
+    static func stagedDNSConfiguration(_ configuration: [String: Any], dns: [String]) -> [String: Any] {
+        var config = configuration
+        // No explicit addresses means the network service can use DHCP again.
+        config[kSCPropNetDNSServerAddresses as String] = dns.isEmpty ? nil : dns
+        return config
+    }
+
+    private static func commit(_ preferences: SCPreferences) throws {
+        guard SCPreferencesCommitChanges(preferences) else { throw DNSPreferencesError.commit }
+    }
+
+    private static func apply(_ preferences: SCPreferences) throws {
+        guard SCPreferencesApplyChanges(preferences) else { throw DNSPreferencesError.apply }
+    }
+
     func flushDnsCache() async {
         if #available(OSX 10.15, *) {
             await Command(cmd: "/usr/bin/dscacheutil", args: ["-flushcache"]).run()
         }
         await Command(cmd: "/usr/bin/killall", args: ["-HUP", "mDNSResponder"]).run()
-        
+
         print("flushDnsCache")
-    }
-
-    private func updateDNSConfigure(_ dnsDic: [String: [String]]) {
-
-        guard let authRef,
-              let prefRef = SCPreferencesCreateWithAuthorization(
-            nil,
-            "com.metacubex.ClashX.ProxyConfigHelper.config" as CFString,
-            nil,
-            authRef) else {
-            NSLog("Error: Failed to obtain preference ref.")
-            return
-        }
-
-        guard SCPreferencesLock(prefRef, true) else {
-            NSLog("Error: Failed to obtain lock to preference.")
-            return
-        }
-
-        defer {
-            SCPreferencesUnlock(prefRef)
-        }
-
-        guard let networks = SCNetworkSetCopyCurrent(prefRef),
-              let services = SCNetworkSetCopyServices(networks) as? [SCNetworkService] else {
-            NSLog("Error: Failed to load network services.")
-            return
-        }
-        
-        let type = kSCNetworkProtocolTypeDNS
-
-        services.forEach { service in
-            guard let id = SCNetworkServiceGetServiceID(service) as? String,
-                  let dns = dnsDic[id] else {
-                return
-            }
-            
-            
-            guard let protoc = SCNetworkServiceCopyProtocol(service, type) else {
-                NSLog("Error: Failed to obtain \(type) settings for \(SCNetworkServiceGetName(service)!)")
-                return
-            }
-
-            let config = SCNetworkProtocolGetConfiguration(protoc)
-
-            let dic = (config as NSDictionary?)?.mutableCopy() as? NSMutableDictionary ?? NSMutableDictionary()
-            
-            dic["ServerAddresses"] = dns
-
-            guard SCNetworkProtocolSetConfiguration(protoc, dic as CFDictionary) else {
-                NSLog("Error: Failed to set \(type) settings for \(SCNetworkServiceGetName(service)!)")
-                return
-            }
-
-            NSLog("Set \(type) settings for \(SCNetworkServiceGetName(service)!)")
-        }
-
-
-        guard SCPreferencesCommitChanges(prefRef) else {
-            NSLog("Error: Failed to commit preference change")
-            return
-        }
-
-        guard SCPreferencesApplyChanges(prefRef) else {
-            NSLog("Error: Failed to apply preference change")
-            return
-        }
     }
 }

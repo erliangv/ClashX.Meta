@@ -130,7 +130,7 @@ private extension ProxyConfigHelper {
 		}
 
 		store.register(ProxyConfigHelperMessages.UpdateTun.self) { [unowned self] message in
-			await updateTun(message)
+			try await updateTun(message)
 			return ProxyConfigHelperExplicitSuccess()
 		}
 
@@ -247,14 +247,12 @@ private extension ProxyConfigHelper {
 	}
 
 	@MainActor
-	func updateTun(_ message: ProxyConfigHelperMessages.UpdateTun) async {
+	func updateTun(_ message: ProxyConfigHelperMessages.UpdateTun) async throws {
 		metaDNS.setCustomDNS(message.dns)
-		if message.state {
-			metaDNS.hijackDNS()
-		} else {
-			metaDNS.revertDNS()
+		let applied = try message.state ? metaDNS.hijackDNS() : metaDNS.revertDNS()
+		if applied {
+			await metaDNS.flushDnsCache()
 		}
-		await metaDNS.flushDnsCache()
 	}
 
 	@MainActor
