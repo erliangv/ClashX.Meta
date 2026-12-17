@@ -45,32 +45,34 @@ class ClashResourceManager {
     }
 
     static func checkRule(_ file: RuleFiles) {
-        let fileManage = FileManager.default
-        let destPath = "\(kConfigFolderPath)\(file.rawValue)"
-        let storedMD5 = storedRuleMD5Map()[file.rawValue]
-
-        if fileManage.fileExists(atPath: destPath) {
+        let destination = URL(fileURLWithPath: kConfigFolderPath).appendingPathComponent(file.rawValue)
+        if FileManager.default.fileExists(atPath: destination.path) {
             let versionChange = AppVersionUtil.hasVersionChanged || AppVersionUtil.isFirstLaunch
-            if versionChange {
-                if let currentMD5 = fileMD5(atPath: destPath), currentMD5 == storedMD5 {
-                    try? fileManage.removeItem(atPath: destPath)
-                }
-            }
+            guard versionChange,
+                  let storedMD5 = storedRuleMD5Map()[file.rawValue],
+                  fileMD5(atPath: destination.path) == storedMD5 else { return }
         }
 
-        if !fileManage.fileExists(atPath: destPath) {
-            if let gzUrl = Bundle.main.url(forResource: file.rawValue, withExtension: "gz", subdirectory: "meta-rules-dat") {
-                do {
-                    let data = try Data(contentsOf: gzUrl).gunzipped()
-                    try data.write(to: URL(fileURLWithPath: destPath))
-                    saveRuleMD5(file.rawValue, md5: md5Hex(of: data))
-                } catch let err {
-                    Logger.log("add \(file.rawValue) fail:\(err)", level: .error)
-                }
-            } else {
-                Logger.log("missing bundled rule file: \(file.rawValue)", level: .error)
-            }
+        guard let bundled = Bundle.main.url(forResource: file.rawValue, withExtension: "gz",
+                                            subdirectory: "meta-rules-dat") else {
+            Logger.log("missing bundled rule file: \(file.rawValue)", level: .error)
+            return
         }
+
+        do {
+            let md5 = try installBundledRule(from: bundled, at: destination)
+            saveRuleMD5(file.rawValue, md5: md5)
+        } catch {
+            Logger.log("add \(file.rawValue) fail:\(error)", level: .error)
+        }
+    }
+
+    static func installBundledRule(from source: URL, at destination: URL) throws -> String {
+        let data = try Data(contentsOf: source).gunzipped()
+        guard !data.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        // Keep the last usable rule in place until the replacement is ready.
+        try data.write(to: destination, options: .atomic)
+        return md5Hex(of: data)
     }
 
     private static func storedRuleMD5Map() -> [String: String] {
