@@ -176,6 +176,26 @@
         }
       }
     },
+    "The system proxy could not be enabled." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启用系统代理。"
+          }
+        }
+      }
+    },
+    "This profile listens on another IPv4 address. To use the macOS system proxy, bind the local proxy to 127.0.0.1." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前配置只监听另一个 IPv4 地址。若要使用 macOS 系统代理，请将本机代理绑定到 127.0.0.1。"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {

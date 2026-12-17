@@ -160,7 +160,7 @@ final class ProxyManager: NSObject {
                 notifyStateChanged()
                 return
             }
-            let success = await enableSystemProxy(skipSavingOriginal: true)
+            let success = await enableSystemProxy(skipSavingOriginal: true, reportIncompatibleBind: true)
             guard success else {
                 notifyStateChanged()
                 return
@@ -180,7 +180,7 @@ final class ProxyManager: NSObject {
                 notifyStateChanged()
                 return
             }
-            let success = await enableSystemProxy()
+            let success = await enableSystemProxy(reportIncompatibleBind: true)
             guard success else {
                 notifyStateChanged()
                 return
@@ -262,9 +262,21 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableSystemProxy(skipSavingOriginal: Bool = false) async -> Bool {
-        let port = ConfigManager.shared.currentConfig?.usedHttpPort ?? 0
-        let socketPort = ConfigManager.shared.currentConfig?.usedSocksPort ?? 0
+    private func enableSystemProxy(skipSavingOriginal: Bool = false, reportIncompatibleBind: Bool = false) async -> Bool {
+        let config = ConfigManager.shared.currentConfig
+        if RemoteControlManager.selectConfig == nil, config?.listenerExcludesLocalIPv4 == true {
+            Logger.log("System proxy not applied: the local proxy listener does not include 127.0.0.1", level: .warning)
+            if reportIncompatibleBind {
+                UserNotificationCenter.shared.post(
+                    title: NSLocalizedString("The system proxy could not be enabled.", comment: ""),
+                    info: NSLocalizedString("This profile listens on another IPv4 address. To use the macOS system proxy, bind the local proxy to 127.0.0.1.", comment: ""),
+                    notiOnly: false
+                )
+            }
+            return false
+        }
+        let port = config?.usedHttpPort ?? 0
+        let socketPort = config?.usedSocksPort ?? 0
         guard (0...65535).contains(port), (0...65535).contains(socketPort),
               port > 0 || socketPort > 0 else {
             Logger.log("enableSystemProxy fail: invalid port \(port) \(socketPort)", level: .error)

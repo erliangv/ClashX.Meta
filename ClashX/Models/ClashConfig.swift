@@ -7,6 +7,7 @@
 //
 import CocoaLumberjack
 import Foundation
+import Network
 
 enum ClashProxyMode: String, Codable {
     case rule
@@ -38,6 +39,7 @@ class ClashConfig: Codable {
 	var socksPort: Int
 	var redirPort: Int
 	var allowLan: Bool
+    var bindAddress: String?
 	var mixedPort: Int
 	var mode: ClashProxyMode
 	var logLevel: ClashLogLevel
@@ -71,8 +73,16 @@ class ClashConfig: Codable {
 		return socksPort
 	}
 	
+    var listenerExcludesLocalIPv4: Bool {
+        guard allowLan, let bindAddress,
+              let bound = IPv4Address(bindAddress) else { return false }
+        // The helper writes 127.0.0.1. An explicit IPv4 bind to another
+        // address will not accept that connection; wildcard is different.
+        return bound != IPv4Address("0.0.0.0") && bound != IPv4Address("127.0.0.1")
+    }
+
 	private enum CodingKeys: String, CodingKey {
-		case port, socksPort = "socks-port", redirPort = "redir-port", mixedPort = "mixed-port", allowLan = "allow-lan", mode, logLevel = "log-level", sniffing, tun, interfaceName = "interface-name", ipv6
+		case port, socksPort = "socks-port", redirPort = "redir-port", mixedPort = "mixed-port", allowLan = "allow-lan", bindAddress = "bind-address", mode, logLevel = "log-level", sniffing, tun, interfaceName = "interface-name", ipv6
 	}
 	
 	static func fromData(_ data: Data) -> ClashConfig? {
