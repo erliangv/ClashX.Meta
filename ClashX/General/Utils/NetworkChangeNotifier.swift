@@ -193,8 +193,12 @@ class NetworkChangeNotifier {
 
     static func isCurrentSystemSetToClash(looser: Bool = false) -> Bool {
         guard let config = ConfigManager.shared.currentConfig else { return false }
-        return matchesClashProxy(getRawProxySetting(), httpPort: config.usedHttpPort,
-                                 socksPort: config.usedSocksPort, partial: looser)
+        return isCurrentSystemSetToClash(for: config, looser: looser)
+    }
+
+    static func isCurrentSystemSetToClash(for config: ClashConfig, looser: Bool = false) -> Bool {
+        matchesClashProxy(getRawProxySetting(), httpPort: config.usedHttpPort,
+                         socksPort: config.usedSocksPort, partial: looser)
     }
 
     static func hasInterfaceProxySetToClash() -> Bool {

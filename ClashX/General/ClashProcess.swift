@@ -314,7 +314,18 @@ actor ClashProcess {
 		var config = await ClashMetaConfig.generateInitConfig()
 		config.safePaths = paths.joined(separator: ":")
 		let occupied = Set((await usedPorts() ?? "").split(separator: ",").compactMap { Int($0) })
-        let configuredPort = Settings.sessionProxyPort
+        let listenerPorts = Settings.proxyListenerPorts
+        let configuredPort = listenerPorts == nil ? Settings.sessionProxyPort : nil
+        if let listenerPorts {
+            if let conflicting = occupied.intersection(listenerPorts.enabledPorts).min() {
+                let format = NSLocalizedString(
+                    "Proxy port %d is in use. Choose another port in the dashboard.",
+                    comment: ""
+                )
+                throw StartMetaError.startMetaFailed(String(format: format, conflicting))
+            }
+            config.applyProxyListenerPorts(listenerPorts)
+        }
         if let configuredPort {
             if occupied.contains(configuredPort) {
                 let format = NSLocalizedString(
@@ -325,7 +336,7 @@ actor ClashProcess {
             }
             config.applyProxyPortOverride(configuredPort)
         }
-        config.updatePorts(occupied, fixedMixedPort: configuredPort)
+        config.updatePorts(occupied, fixedMixedPort: configuredPort, fixedListenerPorts: listenerPorts)
 		return config
 	}
     

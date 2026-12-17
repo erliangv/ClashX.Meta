@@ -9,7 +9,7 @@ import SwiftUI
 struct ConfigItemView<Content: View>: View {
 	
 	let name: LocalizedStringKey
-	var content: () -> Content
+	@ViewBuilder var content: () -> Content
 	
 	var body: some View {
 		VStack(alignment: .leading, spacing: 8) {

@@ -10,16 +10,11 @@ class ClashMetaConfig: NSObject {
 	static let initRulePayload = "ClashXMetaInitConfigQWERTYUIOP".lowercased()
 
     static func bundledDashboardPath() -> String? {
-        let subpath: String
-        switch ConfigManager.webDashboard {
-        case .yacd: subpath = "dashboard/yacd"
-        case .metacubexd: subpath = "dashboard/xd"
-        case .zashboard: subpath = "dashboard/zashboard"
-        }
-        guard let htmlURL = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: subpath) else {
-            return nil
-        }
-        return htmlURL.deletingLastPathComponent().path
+        guard let index = Bundle.main.url(forResource: "index", withExtension: "html",
+                                          subdirectory: "dashboard/zashboard") else { return nil }
+        // Serve all built-in dashboards on the same controller. The app changes
+        // their URL path, so switching never requires restarting the core.
+        return index.deletingLastPathComponent().deletingLastPathComponent().path
     }
 
     struct Config: Codable {
@@ -40,6 +35,7 @@ class ClashMetaConfig: NSObject {
         var port: Int?
         var socksPort: Int?
         var mixedPort: Int?
+        var redirPort: Int?
 
         var geodataMode: Bool?
 		var geoxUrl: [String: String]?
@@ -69,6 +65,7 @@ class ClashMetaConfig: NSObject {
                  mixedPort = "mixed-port",
                  port,
                  socksPort = "socks-port",
+                 redirPort = "redir-port",
                  logLevel = "log-level",
                  geodataMode = "geodata-mode",
 				 geoxUrl = "geox-url",
@@ -120,6 +117,7 @@ class ClashMetaConfig: NSObject {
             port = yaml[CodingKeys.port.rawValue] as? Int
             socksPort = yaml[CodingKeys.socksPort.rawValue] as? Int
             mixedPort = yaml[CodingKeys.mixedPort.rawValue] as? Int
+            redirPort = yaml[CodingKeys.redirPort.rawValue] as? Int
             if port == nil && socksPort == nil && mixedPort == nil {
                 mixedPort = 7890
             }
@@ -132,7 +130,15 @@ class ClashMetaConfig: NSObject {
             if socksPort == preferred { socksPort = 0 }
         }
 
-        mutating func updatePorts(_ usedPorts: Set<Int>, fixedMixedPort: Int?) {
+        mutating func applyProxyListenerPorts(_ ports: ProxyListenerPorts) {
+            port = ports.http
+            socksPort = ports.socks5
+            mixedPort = ports.mixed
+            redirPort = ports.redir
+        }
+
+        mutating func updatePorts(_ usedPorts: Set<Int>, fixedMixedPort: Int?,
+                                  fixedListenerPorts: ProxyListenerPorts? = nil) {
             var availablePorts = Set(1...65535)
             availablePorts.subtract(usedPorts)
             if let fixedMixedPort {
@@ -154,9 +160,14 @@ class ClashMetaConfig: NSObject {
                 }
             }
 
-            port = update(port)
-            socksPort = update(socksPort)
-            if fixedMixedPort == nil { mixedPort = update(mixedPort) }
+            if let fixedListenerPorts {
+                availablePorts.subtract(fixedListenerPorts.enabledPorts)
+            } else {
+                port = update(port)
+                socksPort = update(socksPort)
+                if fixedMixedPort == nil { mixedPort = update(mixedPort) }
+                redirPort = update(redirPort)
+            }
 
             let ecPort: Int = {
                 if let port = externalController.components(separatedBy: ":").last,

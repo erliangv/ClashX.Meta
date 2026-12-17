@@ -126,6 +126,21 @@ class ApiRequest {
         }
     }
 
+    static func localListenerConfig(in session: ApiRequestTransport.LocalCoreSession) async -> ClashConfig? {
+        try? await ApiRequestTransport.req(
+            "/configs", requiresLocalCore: true, timeout: .seconds(4), localSession: session
+        ).validate().responseDecodable(ClashConfig.self)
+    }
+
+    static func patchLocalListenerPorts(_ ports: [String: Int],
+                                        in session: ApiRequestTransport.LocalCoreSession) async -> Bool {
+        let response = await ApiRequestTransport.req(
+            "/configs", method: .PATCH, parameters: ports, encoding: .json,
+            requiresLocalCore: true, timeout: .seconds(4), localSession: session
+        ).validate().response
+        return response.httpResponse?.statusCode == 204
+    }
+
     static func requestConfigUpdate(configName: String) async -> ErrorString? {
         do {
             let path = try await ConfigOverride.shared.composeConfig(configName: configName)

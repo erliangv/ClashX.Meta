@@ -101,3 +101,7 @@ echo "install zashboard"
 git clone -b gh-pages https://github.com/Zephyruso/zashboard.git dashboard/zashboard --depth=1
 cd dashboard/zashboard
 rm -rf *.webmanifest CNAME .git
+
+# Preserve /ui/ for clients that open the controller directly. The app itself
+# loads the selected dashboard's own /ui/<name>/ path.
+cp ../../../../scripts/dashboard-index.html ../index.html

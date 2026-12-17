@@ -155,7 +155,13 @@ final class ConfigOverride {
             isLocalBundledDashboard: RemoteControlManager.selectConfig == nil &&
                 ClashMetaConfig.bundledDashboardPath() != nil
         )
-        Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
+        if let ports = Settings.proxyListenerPorts {
+            for (key, value) in ports.parameters {
+                yaml[key] = .init(String(value))
+            }
+        } else {
+            Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
+        }
         applySnifferOverride(&yaml)
         Self.normalizeLegacyDNSEnable(&yaml)
         Self.applyTunOverride(&yaml, enable: tunEnable)

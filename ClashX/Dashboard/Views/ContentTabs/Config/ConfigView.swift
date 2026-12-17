@@ -27,6 +27,9 @@ struct ConfigView: View {
 	@State private var isSwitchingMode = false
     @State private var isSettingAllowLAN = false
     @State private var isSettingTUN = false
+    @State private var proxyPortDraft: [String: String] = [:]
+    @State private var isApplyingProxyPorts = false
+    @State private var proxyPortError: String?
 	
 	private let toggleStyle = SwitchToggleStyle()
 	
@@ -36,6 +39,11 @@ struct ConfigView: View {
 			
 			content1
 				.padding()
+
+            if RemoteControlManager.selectConfig == nil {
+                applyProxyPortsControls
+                    .padding(.horizontal)
+            }
 			
 			Divider()
 				.padding()
@@ -51,6 +59,14 @@ struct ConfigView: View {
 		}
         .background(Color("SwiftUI Colors/WindowBackgroundColor"))
 		.disabled(!hasLoadedConfig)
+        .alert("Could not apply proxy ports", isPresented: Binding(
+            get: { proxyPortError != nil },
+            set: { if !$0 { proxyPortError = nil } }
+        )) {
+            Button("OK", role: .cancel) { proxyPortError = nil }
+        } message: {
+            Text(proxyPortError ?? "")
+        }
 		.task {
 			await loadConfig()
 		}
@@ -71,6 +87,11 @@ struct ConfigView: View {
 
 	@MainActor
 	func apply(config: ClashConfig) {
+        let oldPorts = runningProxyPorts
+        if proxyPortDraft.isEmpty || proxyPortDraft == oldPorts.parameters.mapValues(String.init) ||
+            RemoteControlManager.selectConfig != nil {
+            proxyPortDraft = ProxyListenerPorts(config).parameters.mapValues(String.init)
+        }
 		httpPort = config.port
 		socks5Port = config.socksPort
 		mixedPort = config.mixedPort
@@ -117,31 +138,77 @@ struct ConfigView: View {
 		.pickerStyle(.segmented)
 	}
 	
+    private var runningProxyPorts: ProxyListenerPorts {
+        ProxyListenerPorts(http: httpPort, socks5: socks5Port, mixed: mixedPort, redir: redirPort)
+    }
+
+    private var requestedProxyPorts: ProxyListenerPorts? {
+        guard let http = Settings.parseProxyPort(proxyPortDraft["port"] ?? ""),
+              let socks5 = Settings.parseProxyPort(proxyPortDraft["socks-port"] ?? ""),
+              let mixed = Settings.parseProxyPort(proxyPortDraft["mixed-port"] ?? ""),
+              let redir = Settings.parseProxyPort(proxyPortDraft["redir-port"] ?? "") else { return nil }
+        let ports = ProxyListenerPorts(http: http, socks5: socks5, mixed: mixed, redir: redir)
+        return ports.isValid ? ports : nil
+    }
+
+    private var applyProxyPortsControls: some View {
+        HStack {
+            Text(requestedProxyPorts == nil
+                 ? LocalizedStringKey("Enter distinct ports from 0 to 65535. Zero disables a listener.")
+                 : LocalizedStringKey("0 disables a listener. Applying may interrupt connections using changed ports."))
+                .font(.caption)
+                .foregroundStyle(requestedProxyPorts == nil ? Color.red : Color.secondary)
+                .help("Redirect listener support depends on the operating system.")
+            Spacer()
+            if isApplyingProxyPorts { ProgressView().controlSize(.small) }
+            Button("Apply Ports", action: applyProxyPorts)
+                .disabled(isApplyingProxyPorts || requestedProxyPorts == nil ||
+                          requestedProxyPorts == runningProxyPorts)
+        }
+    }
+
+    private func applyProxyPorts() {
+        guard hasLoadedConfig, !isApplyingProxyPorts, RemoteControlManager.selectConfig == nil,
+              let ports = requestedProxyPorts, ports != runningProxyPorts else { return }
+        isApplyingProxyPorts = true
+        Task { @MainActor in
+            defer { isApplyingProxyPorts = false }
+            let failure = await ConfigReloadManager.shared.setProxyListenerPorts(ports)
+            await refreshConfig()
+            if let failure {
+                proxyPortError = failure
+            } else {
+                proxyPortDraft = ports.parameters.mapValues(String.init)
+            }
+        }
+    }
+
+    private func proxyPortItem(_ title: LocalizedStringKey, key: String, value: Int) -> some View {
+        ConfigItemView(name: title) {
+            if RemoteControlManager.selectConfig == nil {
+                TextField(title, text: Binding(
+                    get: { proxyPortDraft[key] ?? String(value) },
+                    set: { proxyPortDraft[key] = $0 }
+                ))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(applyProxyPorts)
+                .disabled(isApplyingProxyPorts)
+            } else {
+                Text(String(value)).font(.system(size: 17))
+            }
+        }
+    }
+
 	var content1: some View {
 		LazyVGrid(columns: [
 			GridItem(.flexible()),
 			GridItem(.flexible())
 		], alignment: .leading) {
-			
-			ConfigItemView(name: "Http Port") {
-				Text(String(httpPort))
-					.font(.system(size: 17))
-			}
-			
-			ConfigItemView(name: "Socks5 Port") {
-				Text(String(socks5Port))
-					.font(.system(size: 17))
-			}
-			
-			ConfigItemView(name: "Mixed Port") {
-				Text(String(mixedPort))
-					.font(.system(size: 17))
-			}
-			
-			ConfigItemView(name: "Redir Port") {
-				Text(String(redirPort))
-					.font(.system(size: 17))
-			}
+            proxyPortItem("Http Port", key: "port", value: httpPort)
+            proxyPortItem("Socks5 Port", key: "socks-port", value: socks5Port)
+            proxyPortItem("Mixed Port", key: "mixed-port", value: mixedPort)
+            proxyPortItem("Redir Port", key: "redir-port", value: redirPort)
 			
 			ConfigItemView(name: "Log Level") {
 				Text(logLevel.rawValue.capitalized)

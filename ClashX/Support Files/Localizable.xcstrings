@@ -2289,6 +2289,214 @@
         }
       }
     },
+    "Apply Ports" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用端口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "套用連接埠"
+          }
+        }
+      }
+    },
+    "Could not apply proxy ports" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法应用代理端口"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法套用代理連接埠"
+          }
+        }
+      }
+    },
+    "Enter distinct ports from 0 to 65535. Zero disables a listener." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 0 到 65535 之间且不重复的端口。0 表示关闭监听。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入 0 到 65535 之間且不重複的連接埠。0 表示停用監聽。"
+          }
+        }
+      }
+    },
+    "0 disables a listener. Applying may interrupt connections using changed ports." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 表示关闭监听。应用后，使用已变更端口的连接可能会中断。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 表示停用監聽。套用後，使用已變更連接埠的連線可能會中斷。"
+          }
+        }
+      }
+    },
+    "Redirect listener support depends on the operating system." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重定向监听的功能取决于操作系统。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新導向監聽的功能取決於作業系統。"
+          }
+        }
+      }
+    },
+    "Press Return to apply the mixed proxy port. Zero disables the listener." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按回车应用混合代理端口；0 表示关闭监听。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 Return 套用混合代理連接埠；0 表示停用監聽。"
+          }
+        }
+      }
+    },
+    "Proxy ports can only be edited on the local controller." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能在本地控制器编辑代理端口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能在本機控制器編輯代理連接埠。"
+          }
+        }
+      }
+    },
+    "Could not read proxy ports from the local controller." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取本地控制器的代理端口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取本機控制器的代理連接埠。"
+          }
+        }
+      }
+    },
+    "Proxy port %d is already in use." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理端口 %d 已被占用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理連接埠 %d 已被占用。"
+          }
+        }
+      }
+    },
+    "Proxy port %d is in use. Choose another port in the dashboard." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理端口 %d 已被占用。请在仪表盘中选择另一个端口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理連接埠 %d 已被占用。請在儀表板中選擇另一個連接埠。"
+          }
+        }
+      }
+    },
+    "Mihomo did not confirm the requested ports. The previous ports were restored." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未确认新端口，已恢复原有端口。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未確認新連接埠，已還原原有連接埠。"
+          }
+        }
+      }
+    },
+    "Mihomo did not confirm the requested ports, and the previous ports could not be verified. Check the running configuration." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未确认新端口，也无法核实原有端口是否恢复。请检查运行中的配置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未確認新連接埠，也無法核實原有連接埠是否還原。請檢查執行中的設定。"
+          }
+        }
+      }
+    },
+    "Turn off the macOS system proxy before disabling all HTTP and SOCKS listeners." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭所有 HTTP 和 SOCKS 监听前，请先关闭 macOS 系统代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停用所有 HTTP 和 SOCKS 監聽前，請先關閉 macOS 系統代理。"
+          }
+        }
+      }
+    },
     "Mixed Port" : {
       "localizations" : {
         "zh-Hans" : {

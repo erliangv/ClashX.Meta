@@ -54,11 +54,11 @@ class MetaPrefsViewController: NSViewController {
 		case useSwiftuiButton:
 			DashboardManager.shared.useSwiftUI = sender.state == .on
 		case useYacdButton:
-            ConfigManager.webDashboard = .yacd
+            DashboardManager.shared.selectWebDashboard(.yacd)
 		case useXDButton:
-            ConfigManager.webDashboard = .metacubexd
+            DashboardManager.shared.selectWebDashboard(.metacubexd)
         case useZashButton:
-            ConfigManager.webDashboard = .zashboard
+            DashboardManager.shared.selectWebDashboard(.zashboard)
 		default:
 			break
 		}
@@ -217,7 +217,6 @@ class MetaPrefsViewController: NSViewController {
 		[
             ConfigManager.metaTunDNS,
             String(ConfigManager.keepSystemDNSWithTun),
-            ConfigManager.webDashboard.rawValue,
 			"\(ConfigManager.useAlphaCore)"
 		]
 	}

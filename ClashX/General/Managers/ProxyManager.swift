@@ -550,6 +550,46 @@ final class ProxyManager: NSObject {
 
     // MARK: - Port Change
 
+    /// Redirect only a system proxy already owned by this local core. Do not
+    /// take over settings written by another app during the listener change.
+    func moveOwnedSystemProxy(from oldConfig: ClashConfig, to newConfig: ClashConfig) async -> Bool {
+        guard oldConfig.usedHttpPort != newConfig.usedHttpPort ||
+                oldConfig.usedSocksPort != newConfig.usedSocksPort else { return true }
+        guard userIntent.systemProxyEnabled, !suspendState.isSuspended,
+              NetworkChangeNotifier.isCurrentSystemSetToClash(for: oldConfig),
+              !newConfig.listenerExcludesLocalIPv4,
+              newConfig.usedHttpPort > 0 || newConfig.usedSocksPort > 0 else { return false }
+        if await setAndVerifySystemProxyPorts(newConfig) { return true }
+        // A helper write can partially succeed. Restore only settings still
+        // matching our attempted system proxy, never a different app's.
+        if NetworkChangeNotifier.isCurrentSystemSetToClash(for: newConfig, looser: true) {
+            _ = await setAndVerifySystemProxyPorts(oldConfig)
+        }
+        return false
+    }
+
+    private func setAndVerifySystemProxyPorts(_ config: ClashConfig) async -> Bool {
+        do {
+            let message = ProxyConfigHelperMessages.EnableProxy(
+                port: config.usedHttpPort,
+                socksPort: config.usedSocksPort,
+                pac: nil,
+                filterInterface: Settings.filterInterface,
+                ignoreList: Settings.proxyIgnoreList
+            )
+            guard try await PrivilegedHelperManager.shared.request(message) == nil else { return false }
+            // The system's dynamic-store notification can lag the helper's reply.
+            for _ in 0..<5 {
+                if NetworkChangeNotifier.isCurrentSystemSetToClash(for: config) { return true }
+                try? await Task.sleep(seconds: 0.1)
+            }
+            return false
+        } catch {
+            Logger.log("Could not update system proxy listener ports: \(error)", level: .error)
+            return false
+        }
+    }
+
     func updateProxyPortsIfNeeded(oldConfig: ClashConfig?, newConfig: ClashConfig) async {
         guard RemoteControlManager.selectConfig == nil,
               ConfigManager.shared.currentConfigControllerID == nil,
@@ -560,7 +600,8 @@ final class ProxyManager: NSObject {
                 oldConfig?.usedSocksPort != newConfig.usedSocksPort else { return }
 
         Logger.log("port config updated,new: \(newConfig.usedHttpPort),\(newConfig.usedSocksPort)")
-        guard userIntent.systemProxyEnabled && runtimeState.systemProxyActive else { return }
+        guard userIntent.systemProxyEnabled && runtimeState.systemProxyActive,
+              !NetworkChangeNotifier.isCurrentSystemSetToClash(for: newConfig) else { return }
 
         _ = await enableSystemProxy()
     }

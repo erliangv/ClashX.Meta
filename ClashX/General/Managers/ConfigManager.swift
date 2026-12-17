@@ -227,6 +227,14 @@ enum WebDashboard: String {
     case yacd
     case metacubexd
     case zashboard
+
+    var resourceDirectoryName: String {
+        switch self {
+        case .yacd: return "yacd"
+        case .metacubexd: return "xd"
+        case .zashboard: return "zashboard"
+        }
+    }
 }
 
 extension ConfigManager {

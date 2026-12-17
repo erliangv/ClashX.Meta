@@ -22,6 +22,66 @@ enum WebCacheCleaner {
     }
 }
 
+enum DashboardLaunchURL {
+    static func local(port: String, secret: String, dashboard: WebDashboard) -> URL? {
+        guard let portNumber = Int(port), (1...65535).contains(portNumber) else { return nil }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "127.0.0.1"
+        components.port = portNumber
+        components.path = "/ui/\(dashboard.resourceDirectoryName)/"
+        let parameters = [("hostname", "127.0.0.1"), ("port", port)] +
+            (secret.isEmpty ? [] : [("secret", secret)])
+        // Escape separators, including '+'; dashboard parsers treat it as a space.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let query = parameters.compactMap { key, value in
+            value.addingPercentEncoding(withAllowedCharacters: unreserved).map { "\(key)=\($0)" }
+        }.joined(separator: "&")
+        switch dashboard {
+        case .metacubexd:
+            // MetaCubeXD reads the hash router's query, not the HTTP query.
+            components.percentEncodedFragment = "/?" + query
+        case .zashboard:
+            // Enter setup explicitly: a persisted backend can bypass it even
+            // when its password no longer matches the local controller.
+            components.percentEncodedFragment = "/setup?" + query
+        case .yacd:
+            components.percentEncodedQuery = query
+        }
+        return components.url
+    }
+
+    static let refreshZashboardCredential = """
+    (() => {
+      const url = new URL(location.href);
+      if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' ||
+          url.pathname !== '/ui/zashboard/' || !url.hash.startsWith('#/setup?')) return;
+      const query = new URLSearchParams(url.hash.slice('#/setup?'.length));
+      if (query.get('hostname') !== url.hostname || query.get('port') !== (url.port || '80')) return;
+      const storageKey = 'setup/api-list';
+      try {
+        const entries = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        if (!Array.isArray(entries)) return;
+        const password = query.get('secret') || '';
+        let changed = false;
+        for (const entry of entries) {
+          if (entry?.type !== 'clash' || entry.protocol !== 'http' ||
+              entry.host !== url.hostname || String(entry.port) !== (url.port || '80') ||
+              entry.secondaryPath) continue;
+          if (entry.password !== password) {
+            entry.password = password;
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem(storageKey, JSON.stringify(entries));
+      } catch {
+        // Setup can still authenticate and add the backend without migration.
+      }
+    })();
+    """
+
+}
+
 class ClashWebViewWindowController: NSWindowController {
     var onWindowClose: (() -> Void)?
 
@@ -94,6 +154,13 @@ class ClashWebViewContoller: NSViewController {
         let script = WKUserScript(source: "console.log(\"dashboard loaded\")", injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
         webview.configuration.userContentController.addUserScript(script)
+        if UserDefaults.standard.string(forKey: "webviewUrl").flatMap(URL.init(string:)) == nil {
+            webview.configuration.userContentController.addUserScript(
+                WKUserScript(source: DashboardLaunchURL.refreshZashboardCredential,
+                             injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            )
+        }
+
 
         webview.configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
 
@@ -149,21 +216,10 @@ class ClashWebViewContoller: NSViewController {
     func loadWebRecourses() {
         // defaults write com.west2online.ClashX webviewUrl "your url"
         let cm = ConfigManager.shared
-        var components = URLComponents()
-        components.scheme = "http"
-        components.host = "127.0.0.1"
-        components.port = Int(cm.apiPort)
-        components.path = "/ui/"
-        let params = [("hostname", "127.0.0.1"), ("port", cm.apiPort)] +
-            (cm.apiSecret.isEmpty ? [] : [("secret", cm.apiSecret)])
-        // Use the unreserved set: dashboard parsers may decode "+" as a space.
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        components.percentEncodedQuery = params.compactMap { key, value in
-            value.addingPercentEncoding(withAllowedCharacters: unreserved).map { "\(key)=\($0)" }
-        }.joined(separator: "&")
-
+        let localURL = DashboardLaunchURL.local(port: cm.apiPort, secret: cm.apiSecret,
+                                                dashboard: ConfigManager.webDashboard)
         let customURL = UserDefaults.standard.string(forKey: "webviewUrl").flatMap(URL.init(string:))
-        if let url = customURL ?? components.url {
+        if let url = customURL ?? localURL {
             if url == loadedDashboardURL, webview.url != nil {
                 // Keep the current tab/fragment if the controller is unchanged.
                 webview.reload()

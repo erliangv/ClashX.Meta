@@ -8,6 +8,48 @@
 
 import Foundation
 import Security
+struct ProxyListenerPorts: Codable, Equatable {
+    let http: Int
+    let socks5: Int
+    let mixed: Int
+    let redir: Int
+
+    init(http: Int, socks5: Int, mixed: Int, redir: Int) {
+        self.http = http
+        self.socks5 = socks5
+        self.mixed = mixed
+        self.redir = redir
+    }
+
+    init(_ config: ClashConfig) {
+        self.init(http: config.port, socks5: config.socksPort, mixed: config.mixedPort, redir: config.redirPort)
+    }
+
+    var parameters: [String: Int] {
+        ["port": http, "socks-port": socks5, "mixed-port": mixed, "redir-port": redir]
+    }
+
+    var enabledPorts: Set<Int> { Set(parameters.values.filter { $0 != 0 }) }
+
+    var isValid: Bool {
+        let values = parameters.values
+        return values.allSatisfy { (0...65535).contains($0) } &&
+            enabledPorts.count == values.filter { $0 != 0 }.count
+    }
+
+    /// Mihomo can return 204 for an unsuccessful listener bind. Move listeners
+    /// whose current address another listener needs out of the way first.
+    func releasesNeeded(by destination: Self) -> [String: Int] {
+        let requested = destination.parameters
+        return parameters.reduce(into: [:]) { staged, entry in
+            guard entry.value != 0,
+                  requested.contains(where: { $0.key != entry.key && $0.value == entry.value })
+            else { return }
+            staged[entry.key] = 0
+        }
+    }
+}
+
 enum Settings {
     static let defaultMmdbDownloadUrl = "https://github.com/Dreamacro/maxmind-geoip/releases/latest/download/Country.mmdb"
     @UserDefault("mmdbDownloadUrl", defaultValue: defaultMmdbDownloadUrl)
@@ -41,6 +83,32 @@ enum Settings {
     // Only a port explicitly saved with the new field may override a profile.
     @UserDefault("proxyMixedPortOverride", defaultValue: 0)
     static var proxyPort: Int
+
+
+    /// A complete listener edit is a deliberate local override, including
+    /// explicit zeroes. Keep the legacy mixed-only preference for migration.
+    static var proxyListenerPorts: ProxyListenerPorts? {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: "proxyListenerPortOverrides"),
+                  let ports = try? JSONDecoder().decode(ProxyListenerPorts.self, from: data),
+                  ports.isValid else { return nil }
+            return ports
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: "proxyListenerPortOverrides")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "proxyListenerPortOverrides")
+            }
+        }
+    }
+
+    static func parseProxyPort(_ text: String) -> Int? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return 0 }
+        guard let port = Int(value), (0...65535).contains(port) else { return nil }
+        return port
+    }
 
     // Keep the chosen port stable across config reloads until the next launch.
     static let sessionProxyPort: Int? = {

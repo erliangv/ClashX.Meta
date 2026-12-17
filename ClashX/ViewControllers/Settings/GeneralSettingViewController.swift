@@ -79,9 +79,10 @@ class GeneralSettingViewController: NSViewController {
             Settings.enableIPV6 = $0
         }.disposed(by: disposeBag)
 
-        proxyPortTextField.integerValue = Settings.proxyPort
+        proxyPortTextField.integerValue = ConfigManager.shared.lastLocalConfig?.mixedPort ??
+            Settings.proxyListenerPorts?.mixed ?? Settings.proxyPort
         proxyPortTextField.toolTip = NSLocalizedString(
-            "Use 0 to follow the profile port. A custom port supports HTTP and SOCKS. Restart ClashX Meta to apply changes.",
+            "Press Return to apply the mixed proxy port. Zero disables the listener.",
             comment: ""
         )
         proxyPortTextField.target = self
@@ -107,13 +108,31 @@ class GeneralSettingViewController: NSViewController {
     }
 
     @objc private func saveProxyPort() {
-        let value = proxyPortTextField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.isEmpty {
-            Settings.proxyPort = 0
-        } else if let port = Int(value), (0...65535).contains(port) {
-            Settings.proxyPort = port
+        guard proxyPortTextField.isEnabled else { return }
+        guard RemoteControlManager.selectConfig == nil,
+              let config = ConfigManager.shared.currentConfig,
+              let mixed = Settings.parseProxyPort(proxyPortTextField.stringValue) else {
+            proxyPortTextField.integerValue = ConfigManager.shared.lastLocalConfig?.mixedPort ??
+                Settings.proxyListenerPorts?.mixed ?? Settings.proxyPort
+            return
         }
-        proxyPortTextField.integerValue = Settings.proxyPort
+        guard mixed != config.mixedPort else { return }
+        let ports = ProxyListenerPorts(http: config.port, socks5: config.socksPort,
+                                       mixed: mixed, redir: config.redirPort)
+        proxyPortTextField.isEnabled = false
+        Task { @MainActor [weak self] in
+            let error = await ConfigReloadManager.shared.setProxyListenerPorts(ports)
+            guard let self else { return }
+            self.proxyPortTextField.isEnabled = true
+            self.proxyPortTextField.integerValue = ConfigManager.shared.lastLocalConfig?.mixedPort ?? config.mixedPort
+            if let error {
+                UserNotificationCenter.shared.post(
+                    title: NSLocalizedString("Could not apply proxy ports", comment: ""),
+                    info: error,
+                    notiOnly: false
+                )
+            }
+        }
     }
 
     @objc private func saveControllerPort() {

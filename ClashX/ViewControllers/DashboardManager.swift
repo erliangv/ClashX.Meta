@@ -18,20 +18,32 @@ class DashboardManager: NSObject {
 	override init() {
 	}
 	
-	var useSwiftUI: Bool {
-		get {
-			return ConfigManager.useSwiftUIDashboard
-		}
-		set {
-			ConfigManager.useSwiftUIDashboard = newValue
-			
-			if newValue {
-				clashWebWindowController?.close()
-			} else {
-				dashboardWindowController?.close()
-			}
-		}
-	}
+    var useSwiftUI: Bool {
+        get { ConfigManager.useSwiftUIDashboard }
+        set {
+            guard newValue != useSwiftUI else { return }
+            let wasOpen = dashboardWindowController?.window?.isVisible == true
+                || clashWebWindowController?.window?.isVisible == true
+            ConfigManager.useSwiftUIDashboard = newValue
+            if newValue {
+                clashWebWindowController?.close()
+            } else {
+                dashboardWindowController?.close()
+            }
+            if wasOpen { show(nil) }
+        }
+    }
+
+    func selectWebDashboard(_ dashboard: WebDashboard) {
+        guard dashboard != ConfigManager.webDashboard else { return }
+        ConfigManager.webDashboard = dashboard
+        // Update an open web dashboard without stopping the proxy, activating
+        // its window, or opening a new one while the user is in Settings.
+        if let controller = clashWebWindowController?.contentViewController as? ClashWebViewContoller {
+            controller.loadWebRecourses()
+        }
+    }
+
 	var dashboardWindowController: DashboardWindowController?
 	
 	var clashWebWindowController: ClashWebViewWindowController?

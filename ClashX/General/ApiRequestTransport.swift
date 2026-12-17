@@ -136,6 +136,17 @@ enum ApiRequestTransport {
         return decoder
     }
 
+    struct LocalCoreSession: Equatable {
+        let port: String
+        let secret: String
+        let socket: String?
+
+        @MainActor static var current: Self {
+            let config = ConfigManager.shared
+            return Self(port: config.apiPort, secret: config.apiSecret, socket: ApiRequestTransport.unixSocketPath)
+        }
+    }
+
 	@discardableResult
 	static func req(
 		_ url: String,
@@ -144,14 +155,17 @@ enum ApiRequestTransport {
 		encoding: ApiParameterEncoding = .default,
 		requiresCoreRunning: Bool = true,
 		requiresLocalCore: Bool = false,
-		timeout: TimeAmount? = nil
+		timeout: TimeAmount? = nil,
+        localSession: LocalCoreSession? = nil
 	) async -> Handle {
         // Keep the target, URL and credential together across the actor hop.
         let context = await MainActor.run {
-            let isLocal = RemoteControlManager.selectConfig == nil
+            let isLocal = localSession != nil || RemoteControlManager.selectConfig == nil
             let config = ConfigManager.shared
+            let sameSession = localSession.map { $0 == LocalCoreSession.current } ?? true
             return (running: config.kernelState.isOperational,
                     isLocal: isLocal,
+                    sameSession: sameSession,
                     baseURL: isLocal ? "http://127.0.0.1:\(config.apiPort)" : ConfigManager.apiUrl,
                     secret: isLocal ? config.apiSecret : (config.overrideSecret ?? ""),
                     socket: unixSocketPath)
@@ -160,7 +174,7 @@ enum ApiRequestTransport {
         if requiresCoreRunning && !context.running {
             return Handle(backend: .failure(RequestError.coreNotRunning), shouldValidate: false, timeout: timeout)
         }
-        if requiresLocalCore && !context.isLocal {
+        if !context.sameSession || (requiresLocalCore && !context.isLocal) {
             return Handle(backend: .failure(RequestError.localCoreRequired), shouldValidate: false, timeout: timeout)
         }
 		let socketPath: String?

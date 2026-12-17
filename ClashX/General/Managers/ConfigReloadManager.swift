@@ -131,6 +131,101 @@ final class ConfigReloadManager {
         return true
     }
 
+    @discardableResult
+    func setProxyListenerPorts(_ requested: ProxyListenerPorts) async -> ErrorString? {
+        let localOnly = NSLocalizedString("Proxy ports can only be edited on the local controller.", comment: "")
+        guard RemoteControlManager.selectConfig == nil else { return localOnly }
+        guard requested.isValid else {
+            return NSLocalizedString("Enter distinct ports from 0 to 65535. Zero disables a listener.", comment: "")
+        }
+        let session = ApiRequestTransport.LocalCoreSession.current
+        return await enqueueConfigOperation {
+            guard RemoteControlManager.selectConfig == nil else { return localOnly }
+            return await self.applyProxyListenerPorts(requested, in: session)
+        }
+    }
+
+    private func applyProxyListenerPorts(_ requested: ProxyListenerPorts,
+                                         in session: ApiRequestTransport.LocalCoreSession) async -> ErrorString? {
+        let unavailable = NSLocalizedString("Could not read proxy ports from the local controller.", comment: "")
+        let rejected = NSLocalizedString(
+            "Mihomo did not confirm the requested ports. The previous ports were restored.",
+            comment: ""
+        )
+        let uncertain = NSLocalizedString(
+            "Mihomo did not confirm the requested ports, and the previous ports could not be verified. Check the running configuration.",
+            comment: ""
+        )
+        guard let previousConfig = await ApiRequest.localListenerConfig(in: session) else { return unavailable }
+        let previous = ProxyListenerPorts(previousConfig)
+        if requested == previous { return nil }
+
+        let hadSystemProxy = NetworkChangeNotifier.isCurrentSystemSetToClash(for: previousConfig)
+        if hadSystemProxy && requested.http == 0 && requested.socks5 == 0 && requested.mixed == 0 {
+            return NSLocalizedString("Turn off the macOS system proxy before disabling all HTTP and SOCKS listeners.", comment: "")
+        }
+        if let raw = try? await PrivilegedHelperManager.shared.request(ProxyConfigHelperMessages.GetUsedPorts()) {
+            let occupied = Set(raw.split(separator: ",").compactMap { Int($0) })
+            if let conflict = requested.enabledPorts.subtracting(previous.enabledPorts).intersection(occupied).min() {
+                let format = NSLocalizedString("Proxy port %d is already in use.", comment: "")
+                return String(format: format, conflict)
+            }
+        }
+        guard RemoteControlManager.selectConfig == nil,
+              session == ApiRequestTransport.LocalCoreSession.current else { return unavailable }
+
+        guard let verified = await transitionListenerPorts(from: previous, to: requested, in: session) else {
+            return await restoreListenerPorts(previous, in: session) ? rejected : uncertain
+        }
+
+        if RemoteControlManager.selectConfig != nil {
+            return await restoreListenerPorts(previous, in: session) ? rejected : uncertain
+        }
+        if hadSystemProxy, !(await ProxyManager.shared.moveOwnedSystemProxy(from: previousConfig, to: verified)) {
+            return await restoreListenerPorts(previous, in: session) ? rejected : uncertain
+        }
+
+        Settings.proxyListenerPorts = requested
+        if RemoteControlManager.selectConfig == nil {
+            ConfigManager.shared.currentConfig = verified
+            ProxyManager.shared.syncSystemProxyState()
+        }
+        return nil
+    }
+
+    private func transitionListenerPorts(from old: ProxyListenerPorts, to new: ProxyListenerPorts,
+                                         in session: ApiRequestTransport.LocalCoreSession) async -> ClashConfig? {
+        let staged = old.releasesNeeded(by: new)
+        if !staged.isEmpty {
+            guard await ApiRequest.patchLocalListenerPorts(staged, in: session),
+                  let released = await ApiRequest.localListenerConfig(in: session),
+                  staged.keys.allSatisfy({ ProxyListenerPorts(released).parameters[$0] == 0 }) else { return nil }
+        }
+        guard await ApiRequest.patchLocalListenerPorts(new.parameters, in: session),
+              let verified = await ApiRequest.localListenerConfig(in: session),
+              ProxyListenerPorts(verified) == new else { return nil }
+        return verified
+    }
+
+    private func restoreListenerPorts(_ original: ProxyListenerPorts,
+                                      in session: ApiRequestTransport.LocalCoreSession) async -> Bool {
+        guard let current = await ApiRequest.localListenerConfig(in: session) else { return false }
+        let actual = ProxyListenerPorts(current)
+        let restored: ClashConfig?
+        if actual == original {
+            restored = current
+        } else {
+            restored = await transitionListenerPorts(from: actual, to: original, in: session)
+        }
+        var visible = restored
+        if visible == nil { visible = await ApiRequest.localListenerConfig(in: session) }
+        if RemoteControlManager.selectConfig == nil, let visible {
+            ConfigManager.shared.currentConfig = visible
+            ProxyManager.shared.syncSystemProxyState()
+        }
+        return restored != nil
+    }
+
     private func applyConfigUpdate(
         configName: String?,
         showNotification: Bool,
