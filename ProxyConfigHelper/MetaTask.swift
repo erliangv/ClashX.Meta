@@ -121,19 +121,29 @@ class MetaTask: NSObject {
 
     func getUsedPorts() async -> String? {
         guard let output: String = try? await run(
-            .name("bash"),
-            arguments: ["-c", "lsof -nP -iTCP -sTCP:LISTEN | grep LISTEN"],
-            output: .string(limit: 65536)
-        ).standardOutput, !output.isEmpty else {
+            .path("/usr/sbin/lsof"),
+            arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fn"],
+            output: .string(limit: 65536),
+            error: .discarded
+        ).standardOutput else {
             return ""
         }
+        return Self.listeningPorts(from: output)
+    }
 
-        return output.split(separator: "\n").compactMap { str -> Int? in
-            let line = str.split(separator: " ").map(String.init)
-            guard line.count == 10,
-            let port = line[8].components(separatedBy: ":").last else { return nil }
-            return Int(port)
-        }.map(String.init).joined(separator: ",")
+    static func listeningPorts(from output: String) -> String {
+        // lsof's machine-readable name field avoids dependence on column
+        // widths, whitespace in process details, or IPv6 address notation.
+        let ports = output.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+            guard line.first == "n" else { return nil }
+            let address = line.dropFirst()
+            guard !address.contains("->"),
+                  let delimiter = address.lastIndex(of: ":"),
+                  let port = Int(address[address.index(after: delimiter)...]),
+                  (1...65535).contains(port) else { return nil }
+            return port
+        }
+        return Set(ports).sorted().map(String.init).joined(separator: ",")
     }
 
     func testExternalController(_ server: MetaServer) async -> Bool {
