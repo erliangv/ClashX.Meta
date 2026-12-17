@@ -222,14 +222,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func menuState(forTun state: ProxyManager.StateSnapshot) -> NSControl.StateValue {
-        if state.suspend.isSuspended {
-            return state.runtime.tunActive ? .on : .mixed
+        if state.suspend.isSuspended && !state.runtime.tunActive {
+            return .mixed
         }
-        if state.intent.tunOverridden {
-            return state.intent.tunEnabled ? .on : .off
+        if state.intent.tunOverridden && state.intent.tunEnabled != state.runtime.tunActive {
+            return .mixed
         }
         return state.runtime.tunActive ? .on : .off
     }
+
 	
     func setupData() {
         ConfigManager.shared
@@ -686,7 +687,9 @@ extension AppDelegate {
 
 extension AppDelegate {
     @IBAction func actionSetTunMode(_ sender: NSMenuItem?) {
-        let enable = tunModeMenuItem.state != .on
+        // The saved preference may not have taken effect. A click toggles
+        // the actual kernel state rather than flipping the saved preference.
+        let enable = !ProxyManager.shared.runtimeState.tunActive
         tunModeMenuItem.isEnabled = false
         Task {
             await ProxyManager.shared.setTunEnabled(enable)
