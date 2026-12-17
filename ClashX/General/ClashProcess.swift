@@ -96,6 +96,7 @@ actor ClashProcess {
 	private var coreState: CoreState = .stopped
 	private weak var delegate: (any ClashProcessDelegate)?
 	private var startTask: Task<Void, Never>?
+    private var terminationRequested = false
 
 	private static func resolveLaunchPath(md5: String) -> (path: String?, err: String?) {
 		Logger.log("Get launchPath")
@@ -142,9 +143,14 @@ actor ClashProcess {
 	
 // MARK: start core
 	
+    func prepareForTermination() {
+        terminationRequested = true
+        startTask?.cancel()
+    }
+
 	func startIfNeeded(delegate: any ClashProcessDelegate) async {
+        guard !terminationRequested, coreState != .running else { return }
 		self.delegate = delegate
-		guard coreState != .running else { return }
 
 		if let startTask {
 			await startTask.value
@@ -171,7 +177,9 @@ actor ClashProcess {
 		var didStartCore = false
 
 		do {
+            try Task.checkCancellation()
 			try await checkHelperVersion()
+            try Task.checkCancellation()
 			coreState = .preparingConfig
             if try await PrivilegedHelperManager.shared.request(ProxyConfigHelperMessages.TerminateExistingMeta()) {
                 try? await Task.sleep(seconds: 1)
@@ -180,13 +188,16 @@ actor ClashProcess {
 			await MainActor.run {
 				ConfigManager.shared.kernelState = .preparingConfig
 			}
+            try Task.checkCancellation()
 			try await prepareConfigFile()
+            try Task.checkCancellation()
 			let config = try await generateInitConfig()
 			coreState = .starting
 			await MainActor.run {
 				ConfigManager.shared.kernelState = .starting
 			}
 			let res = try await startMeta(config, launchPath: launchPath)
+            try Task.checkCancellation()
 			didStartCore = true
 			coreState = .running
 			await MainActor.run {
@@ -202,9 +213,11 @@ actor ClashProcess {
 			}
 
 			await delegate?.clashProcess(self, didStartWith: res)
+            try Task.checkCancellation()
 			try await pushInitConfig()
 			Logger.log("Init config file success.")
 		} catch {
+            guard !Task.isCancelled else { return }
 			await handleStartError(error, didStartCore: didStartCore)
 		}
 	}
@@ -213,6 +226,7 @@ actor ClashProcess {
         while !Task.isCancelled {
             coreState = .checkingLaunchPath
             await MainActor.run { ConfigManager.shared.kernelState = .checkingLaunchPath }
+            guard !Task.isCancelled else { return nil }
 
             let result = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
             if let path = result.path { return path }
@@ -321,6 +335,7 @@ actor ClashProcess {
 			sessionId: Logger.shared.sessionId
 		).jsonString()
 
+        try Task.checkCancellation()
 		let response: String?
 		do {
 			response = try await PrivilegedHelperManager.shared.request(

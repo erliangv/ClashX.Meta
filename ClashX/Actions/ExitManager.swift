@@ -115,8 +115,12 @@ final class ExitManager {
         let finished = await Self.waitForCleanup(timeout: timeout) {
             // The system DNS restore must be requested even if stopping the
             // engine stalls past the exit deadline.
-            async let stopCore: Void? = try? PrivilegedHelperManager.shared.request(
-                ProxyConfigHelperMessages.StopMeta())
+            async let stopCore: Void = {
+                // Freeze pending startup before sending stop, but keep this
+                // wait inside the exit deadline.
+                await AppDelegate.shared.clashProcess.prepareForTermination()
+                try? await PrivilegedHelperManager.shared.request(ProxyConfigHelperMessages.StopMeta())
+            }()
             async let restoreDNS: Void = ProxyManager.shared.disableTunForTermination()
             _ = await (stopCore, restoreDNS)
         }
