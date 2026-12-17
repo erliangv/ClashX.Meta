@@ -99,6 +99,9 @@ The legacy `clash://` and `clashx://` schemes remain supported, but macOS may ro
 - Q: How to get shell command with external IP?  
   A: Click the ClashX menu icon and then press `Option-Command-C`
 
+- Q: Does **Allow LAN proxy connections** turn this Mac into a transparent gateway?
+  A: No. It lets other devices connect to ClashX Meta’s listening proxy ports. Set the Mac’s LAN address and the matching HTTP or SOCKS proxy port in the other device’s proxy settings. Do not set the Mac as the device’s default gateway for this feature. Neither this option nor TUN enables macOS IP forwarding.
+
 ## Disable ClashX notifications
 
 1. Disable ClashX notification permissions in System Settings.

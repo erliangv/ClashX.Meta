@@ -516,18 +516,34 @@
         }
       }
     },
-    "Allow LAN" : {
+    "Allow LAN proxy connections" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许局域网"
+            "value" : "允许局域网代理连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允許區域網路"
+            "value" : "允許區域網路代理連線"
+          }
+        }
+      }
+    },
+    "Allows devices on your LAN to connect to the proxy. It does not enable IP forwarding or make this Mac a transparent gateway." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许局域网设备连接代理。此选项不会启用 IP 转发，也不会将这台 Mac 变成透明网关。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許區域網路裝置連線至代理。此選項不會啟用 IP 轉送，也不會讓這部 Mac 成為透明閘道。"
           }
         }
       }

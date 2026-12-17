@@ -95,6 +95,9 @@
 - Q: 如何获取外网 IP 的 shell 命令？  
   A: 点击 ClashX 菜单图标，然后按 `Option-Command-C`
 
+- Q: 「允许局域网代理连接」会把这台 Mac 变成透明网关吗？
+  A: 不会。它允许其他设备连接 ClashX Meta 正在监听的代理端口。请在设备的代理设置中填写 Mac 的局域网地址和对应的 HTTP 或 SOCKS 代理端口，不需要把 Mac 设为默认网关。此选项和 TUN 都不会开启 macOS 的 IP 转发。
+
 ## 关闭 ClashX 通知
 
 1. 在系统设置中关闭 ClashX 的通知权限。

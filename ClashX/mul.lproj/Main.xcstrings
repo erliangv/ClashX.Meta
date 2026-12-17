@@ -2756,25 +2756,25 @@
       }
     },
     "Vz8-7n-vx6.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Allow connect from Lan\"; ObjectID = \"Vz8-7n-vx6\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Allow LAN proxy connections\"; ObjectID = \"Vz8-7n-vx6\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Allow connect from Lan"
+            "value" : "Allow LAN proxy connections"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许局域网连接"
+            "value" : "允许局域网代理连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允許局域網連接"
+            "value" : "允許區域網路代理連線"
           }
         }
       }

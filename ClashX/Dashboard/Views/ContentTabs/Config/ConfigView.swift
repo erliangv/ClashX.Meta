@@ -233,7 +233,7 @@ struct ConfigView: View {
 			GridItem(.flexible())
 		], alignment: .leading) {
 			
-			ConfigItemView(name: "Allow LAN") {
+			ConfigItemView(name: "Allow LAN proxy connections") {
                 Toggle("", isOn: Binding(get: { allowLAN }, set: { newValue in
                     guard hasLoadedConfig, allowLAN != newValue, !isSettingAllowLAN else { return }
                     isSettingAllowLAN = true
@@ -248,6 +248,7 @@ struct ConfigView: View {
                 .toggleStyle(toggleStyle)
                 .disabled(isSettingAllowLAN)
 			}
+            .help("Allows devices on your LAN to connect to the proxy. It does not enable IP forwarding or make this Mac a transparent gateway.")
 			
 			ConfigItemView(name: "Sniffer") {
                 Toggle("", isOn: userToggle($sniffer) { newValue in
