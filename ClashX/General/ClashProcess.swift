@@ -494,7 +494,9 @@ actor ClashProcess {
 	
 	static func verify(_ confPath: String, confFilePath: String, md5: String = ClashProcess.metaCoreMd5) -> String? {
 		do {
-			guard let path = resolveLaunchPath(md5: md5).path else { return nil }
+			guard let path = resolveLaunchPath(md5: md5).path else {
+				return "Test failed: Meta core is unavailable."
+			}
 			
 			let proc = Process()
 			proc.executableURL = .init(fileURLWithPath: path)
@@ -514,16 +516,29 @@ actor ClashProcess {
 			
 			proc.arguments = args
 			try proc.run()
+			// Read while the verifier runs so a full stdout pipe cannot block its exit.
+			// Keep only the tail: Mihomo emits the verdict at the end.
+			let reader = pipe.fileHandleForReading
+			let outputLimit = 16 * 1024
+			var output = Data()
+			while true {
+				let chunk = reader.availableData
+				guard !chunk.isEmpty else { break }
+				if chunk.count >= outputLimit {
+					output = Data(chunk.suffix(outputLimit))
+				} else {
+					let extraBytes = output.count + chunk.count - outputLimit
+					if extraBytes > 0 { output.removeFirst(extraBytes) }
+					output.append(chunk)
+				}
+			}
 			proc.waitUntilExit()
 			
 			guard proc.terminationStatus == 0 else {
 				return "Test failed, status \(proc.terminationStatus)"
 			}
 			
-			let data = pipe.fileHandleForReading.readDataToEndOfFile()
-			guard let string = String(data: data, encoding: String.Encoding.utf8) else {
-				return "Test failed, no found output."
-			}
+			let string = String(decoding: output, as: UTF8.self)
 			
 			let task = MetaTask()
 			
