@@ -112,32 +112,25 @@ actor ClashProcess {
 			}
 		}
 		
-		let fm = FileManager.default
-		
-		// unzip internal core
-		if !fm.fileExists(atPath: corePath.path) {
-			if let msg = unzipMetaCore() {
-				return (nil, msg)
-			}
-		} else if !validateDefaultCore(md5) {
-			try? fm.removeItem(at: corePath)
-			if let msg = unzipMetaCore() {
-				return (nil, msg)
-			}
-		}
-		
-		if let msg = verifyCoreFile(corePath.path) {
-			Logger.log("version: \(msg.version)")
-		}
-		
-		// validate md5
-		if validateDefaultCore(md5) {
-			return (corePath.path, nil)
-		} else {
-			Logger.log("Failure to verify the internal Meta Core.")
-			Logger.log(corePath.path)
-			return (nil, "Failure to verify the internal Meta Core.\nDo NOT replace core file in the resources folder.")
-		}
+		// Only replace the cached binary when the embedded version differs.
+		// A matching file must keep its inode and permissions across launches.
+        if !validateDefaultCore(md5) {
+            if let message = unzipMetaCore() {
+                return (nil, message)
+            }
+            guard validateDefaultCore(md5) else {
+                Logger.log("Failure to verify the internal Meta Core.")
+                return (nil, "Failure to verify the internal Meta Core.\nDo NOT replace core file in the resources folder.")
+            }
+        }
+        guard ensureCoreExecutable(corePath.path) else {
+            return (nil, "Unable to make the internal Meta Core executable.")
+        }
+
+        if let version = verifyCoreFile(corePath.path) {
+            Logger.log("version: \(version.version)")
+        }
+        return (corePath.path, nil)
 	}
 	
 	
@@ -423,7 +416,7 @@ actor ClashProcess {
 				try fm.createDirectory(at: corePath.deletingLastPathComponent(), withIntermediateDirectories: true)
 			}
 
-			try data.write(to: corePath)
+			try data.write(to: corePath, options: .atomic)
 			return nil
 		} catch let error {
 			let msg = "Unzip Meta failed: \(error)"
@@ -456,7 +449,7 @@ actor ClashProcess {
     }
 
 	static func verifyCoreFile(_ path: String) -> (version: String, date: Date?)? {
-		guard chmodX(path) else { return nil }
+		guard ensureCoreExecutable(path) else { return nil }
 
 		let proc = Process()
 		proc.executableURL = .init(fileURLWithPath: path)
@@ -505,43 +498,49 @@ actor ClashProcess {
 	}
 
 	private static func validateDefaultCore(_ md5: String) -> Bool {
-		guard let path = Paths.defaultCorePath()?.path,
-			  chmodX(path) else { return false }
+        guard let path = Paths.defaultCorePath()?.path,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              attrs[.type] as? FileAttributeType == .typeRegular else { return false }
 
-		#if DEBUG
-			return true
-		#endif
-		let proc = Process()
-		proc.executableURL = .init(fileURLWithPath: "/sbin/md5")
-		proc.arguments = ["-q", path]
-		let pipe = Pipe()
-		proc.standardOutput = pipe
+        #if DEBUG
+        if md5.count != 32 { return true }
+        #endif
+        let proc = Process()
+        proc.executableURL = .init(fileURLWithPath: "/sbin/md5")
+        proc.arguments = ["-q", path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
 
-		try? proc.run()
-		proc.waitUntilExit()
-		let data = pipe.fileHandleForReading.readDataToEndOfFile()
-		guard proc.terminationStatus == 0,
-			  let out = String(data: data, encoding: .utf8) else {
-			return false
-		}
+        do {
+            try proc.run()
+        } catch {
+            Logger.log("Unable to read internal core checksum: \(error.localizedDescription)", level: .error)
+            return false
+        }
 
-		return md5 == out.replacingOccurrences(of: "\n", with: "")
-	}
+        proc.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        guard proc.terminationStatus == 0,
+              let digest = String(data: data, encoding: .utf8) else { return false }
+        return md5 == digest.trimmingCharacters(in: .newlines)
+    }
 
-	private static func chmodX(_ path: String) -> Bool {
-		let proc = Process()
-		proc.executableURL = .init(fileURLWithPath: "/bin/chmod")
-		proc.arguments = ["+x", path]
-		do {
-			try proc.run()
-		} catch let error {
-			Logger.log("chmod +x failed. \(error.localizedDescription)")
-			return false
-		}
-		proc.waitUntilExit()
-		return proc.terminationStatus == 0
-	}
-	
+    private static func ensureCoreExecutable(_ path: String) -> Bool {
+        guard !FileManager.default.isExecutableFile(atPath: path) else { return true }
+
+        let proc = Process()
+        proc.executableURL = .init(fileURLWithPath: "/bin/chmod")
+        proc.arguments = ["+x", path]
+        do {
+            try proc.run()
+        } catch {
+            Logger.log("chmod +x failed. \(error.localizedDescription)")
+            return false
+        }
+        proc.waitUntilExit()
+        return proc.terminationStatus == 0
+    }
+
 // MARK: verify config file
 	
 	static func verify(_ confPath: String, confFilePath: String, md5: String = ClashProcess.metaCoreMd5) -> String? {
