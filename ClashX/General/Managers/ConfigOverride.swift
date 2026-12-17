@@ -81,6 +81,7 @@ final class ConfigOverride {
 
         Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
         applySnifferOverride(&yaml)
+        Self.normalizeLegacyDNSEnable(&yaml)
         Self.applyTunOverride(&yaml, enable: tunEnable)
     }
 
@@ -120,19 +121,36 @@ final class ConfigOverride {
         }
     }
 
+    static func normalizeLegacyDNSEnable(_ yaml: inout Node) {
+        // Some legacy profiles used "enabled"; Mihomo recognizes "enable".
+        // Only recover an explicit boolean and never overwrite a canonical setting.
+        guard var dns = yaml["dns"]?.mapping, dns["enable"] == nil,
+              let legacy = dns["enabled"]?.bool else { return }
+        dns["enable"] = .init(String(legacy))
+        dns["enabled"] = nil
+        yaml["dns"] = .mapping(dns)
+    }
+
     static func applyTunOverride(_ yaml: inout Node, enable: Bool?) {
+        let dnsEnabled = yaml["dns"]?["enable"]?.bool == true
         if let tun = yaml["tun"], tun.null == nil {
-            guard let enable, tun.mapping != nil else { return }
-            yaml["tun"]?["enable"] = .init("\(enable)")
+            guard tun.mapping != nil else { return }
+            if let enable {
+                yaml["tun"]?["enable"] = .init("\(enable)")
+            }
+            let dnsMode = tun["dns-mode"]?.string
+            if !dnsEnabled, tun["dns-hijack"] == nil, dnsMode == nil || dnsMode == "disabled" {
+                // Mihomo defaults to hijacking port 53; omitting the field still
+                // intercepts requests even when its DNS service is disabled.
+                yaml["tun"]?["dns-hijack"] = []
+            }
         } else if yaml["tun"] == nil || enable != nil {
+            let hijack: Node = dnsEnabled ? ["any:53", "tcp://any:53"] : []
             yaml["tun"] = [
                 "enable": .init("\(enable ?? false)"),
                 "auto-route": "true",
                 "auto-detect-interface": "true",
-                "dns-hijack": [
-                    "any:53",
-                    "tcp://any:53"
-                ],
+                "dns-hijack": hijack,
             ]
         }
     }
