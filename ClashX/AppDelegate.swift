@@ -17,6 +17,7 @@ import Yams
 class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem!
     @MainActor private var isSwitchingProxyMode = false
+    @MainActor private var configMenuGeneration: UInt64 = 0
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -398,8 +399,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func updateConfigFiles() async {
         guard let menu = configSeparatorLine.menu else { return }
+        configMenuGeneration &+= 1
+        let generation = configMenuGeneration
+        let usesICloud = ICloudManager.shared.useICloudRelay.value
         let items = await MenuItemFactory.generateSwitchConfigMenuItems()
-        guard configSeparatorLine.menu === menu,
+        // iCloud enumeration can finish after a newer menu refresh.
+        guard generation == configMenuGeneration,
+              usesICloud == ICloudManager.shared.useICloudRelay.value,
+              configSeparatorLine.menu === menu,
               let separatorIndex = menu.items.firstIndex(of: configSeparatorLine) else { return }
         Self.refreshConfigMenu(menu, before: separatorIndex, with: items)
     }
