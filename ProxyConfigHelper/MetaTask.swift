@@ -7,17 +7,8 @@ import Cocoa
 import Subprocess
 import System
 
-private actor StartState {
-    var finished = false
-    var logs = [String]()
-
-    func markFinished() -> Bool {
-        guard !finished else { return false }
-        finished = true
-        return true
-    }
-
-    var isFinished: Bool { finished }
+private actor StartLogs {
+    private var logs = [String]()
 
     func appendLogs(_ items: [String]) {
         logs.append(contentsOf: items)
@@ -67,28 +58,27 @@ class MetaTask: NSObject {
                confPath: String,
                confFilePath: String,
                confJSON: String) -> AsyncStream<String> {
-        let state = StartState()
-
         return AsyncStream { continuation in
-            continuation.onTermination = { @Sendable _ in }
+            let task = Task { [weak self] in
+                defer { continuation.finish() }
+                guard let self, !Task.isCancelled else { return }
 
-            Task { [weak self] in
                 do {
-                    try await self?.startProcess(path,
-                                                 confPath: confPath,
-                                                 confFilePath: confFilePath,
-                                                 confJSON: confJSON,
-                                                 state: state,
-                                                 continuation: continuation)
+                    let result = try await self.startProcess(path,
+                                                             confPath: confPath,
+                                                             confFilePath: confFilePath,
+                                                             confJSON: confJSON)
+                    if let result, !Task.isCancelled {
+                        continuation.yield(result)
+                    }
                 } catch let error as StartError {
-                    guard await state.markFinished() else { return }
-                    continuation.yield(error.localizedDescription)
-                    continuation.finish()
+                    if !Task.isCancelled { continuation.yield(error.localizedDescription) }
                 } catch {
-                    guard await state.markFinished() else { return }
-                    continuation.yield("Start meta error, \(error.localizedDescription).")
-                    continuation.finish()
+                    if !Task.isCancelled { continuation.yield("Start meta error, \(error.localizedDescription).") }
                 }
+            }
+            continuation.onTermination = { @Sendable reason in
+                if case .cancelled = reason { task.cancel() }
             }
         }
     }
@@ -196,107 +186,93 @@ class MetaTask: NSObject {
     private func startProcess(_ path: String,
                               confPath: String,
                               confFilePath: String,
-                              confJSON: String,
-                              state: StartState,
-                              continuation: AsyncStream<String>.Continuation) async throws {
-
+                              confJSON: String) async throws -> String? {
         guard let confData = confJSON.data(using: .utf8),
               let result = try? JSONDecoder().decode(MetaServer.self, from: confData) else {
             throw StartError.invalidConfig
         }
         serverResult = result
-
-        func encodeServerResult(with logs: String) -> String {
-            var result = serverResult!
-            result.log = logs
-            return result.jsonString()
-        }
-
         let logPath = stdoutLogPath(confPath)
 
+        try Task.checkCancellation()
         try writePlist(path: path, confPath: confPath, confFilePath: confFilePath)
 
         _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
+        try Task.checkCancellation()
         do {
             _ = try await run(.name("launchctl"), arguments: ["load", Self.plistPath], output: .discarded)
+            try Task.checkCancellation()
             _ = try await run(.name("launchctl"), arguments: ["start", Self.label], output: .discarded)
         } catch {
-            guard await state.markFinished() else { return }
-            continuation.yield("Start meta error: \(error.localizedDescription).")
-            continuation.finish()
-            return
+            return "Start meta error: \(error.localizedDescription)."
         }
 
-        let logReaderTask = Task { [weak self] in
-            guard let self else { return }
-            var offset: UInt64 = 0
+        let logs = StartLogs()
+        let tasks: [@Sendable () async -> String?] = [
+            { [self] in
+                var offset: UInt64 = 0
 
-            while !Task.isCancelled {
-                try? await Task.sleep(seconds: 0.2)
-                guard !Task.isCancelled else { return }
-                guard await !state.isFinished else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(seconds: 0.2) } catch { return nil }
+                    guard !Task.isCancelled else { return nil }
 
-                let (newLines, newOffset) = self.readNewLines(from: logPath, offset: offset)
-                offset = newOffset
+                    let (newLines, newOffset) = self.readNewLines(from: logPath, offset: offset)
+                    offset = newOffset
 
-                guard !newLines.isEmpty else { continue }
-                let messages = newLines.map(self.formatMsg)
-                await state.appendLogs(messages)
+                    guard !newLines.isEmpty else { continue }
+                    let messages = newLines.map(self.formatMsg)
+                    await logs.appendLogs(messages)
 
-                for message in messages {
-                    if message.contains("External controller listen error:") || message.contains("External controller serve error:") {
-                        guard await state.markFinished() else { return }
-                        continuation.yield(message)
-                        continuation.finish()
-                        return
-                    }
+                    for message in messages {
+                        guard !Task.isCancelled else { return nil }
+                        if message.contains("External controller listen error:") || message.contains("External controller serve error:") {
+                            return message
+                        }
 
-                    if message.contains("RESTful API listening at:") {
-                        let controllerReady = await self.testExternalController(self.serverResult!)
-                        if controllerReady {
-                            let logs = await state.logsString()
-                            guard await state.markFinished() else { return }
-                            continuation.yield(encodeServerResult(with: logs))
-                            continuation.finish()
-                            return
+                        if message.contains("RESTful API listening at:"),
+                           await self.testExternalController(result) {
+                            return await Self.encodeServerResult(result, logs: logs)
                         }
                     }
                 }
+                return nil
+            },
+            { [self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(seconds: 0.5) } catch { return nil }
+                    guard !Task.isCancelled else { return nil }
+                    guard await self.testExternalController(result) else { continue }
+                    return await Self.encodeServerResult(result, logs: logs)
+                }
+                return nil
+            },
+            {
+                do { try await Task.sleep(seconds: 30) } catch { return nil }
+                // Only an authenticated readiness probe can return success JSON.
+                return "Timed out waiting for the Mihomo controller to become ready."
             }
-        }
+        ]
+        return await Self.firstStartResult(from: tasks)
+    }
 
-        let pollingTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(seconds: 0.5)
-                guard !Task.isCancelled else { return }
-                guard await !state.isFinished else { return }
-                guard await self.testExternalController(self.serverResult!) else { continue }
+    private static func encodeServerResult(_ server: MetaServer, logs: StartLogs) async -> String {
+        var result = server
+        result.log = await logs.logsString()
+        return result.jsonString()
+    }
 
-                let logs = await state.logsString()
-                guard await state.markFinished() else { return }
-                continuation.yield(encodeServerResult(with: logs))
-                continuation.finish()
-                return
+    static func firstStartResult(from tasks: [@Sendable () async -> String?]) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            for task in tasks {
+                _ = group.addTaskUnlessCancelled { await task() }
             }
-        }
-
-        let timeoutTask = Task {
-            do {
-                try await Task.sleep(seconds: 30)
-            } catch {
-                return
+            defer { group.cancelAll() }
+            for await result in group {
+                guard !Task.isCancelled else { return nil }
+                if let result { return result }
             }
-            guard await state.markFinished() else { return }
-            // A process that has not answered the authenticated readiness check
-            // is not started. Success JSON is reserved for the probe paths.
-            continuation.yield("Timed out waiting for the Mihomo controller to become ready.")
-            continuation.finish()
+            return nil
         }
-
-        _ = await logReaderTask.value
-        _ = await pollingTask.value
-        _ = await timeoutTask.value
     }
 
     private func writePlist(path: String, confPath: String, confFilePath: String) throws {
