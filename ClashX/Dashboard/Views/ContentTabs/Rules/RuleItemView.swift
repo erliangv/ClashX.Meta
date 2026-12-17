@@ -13,12 +13,14 @@ struct RuleColumnWidths {
 	let proxy: CGFloat
 
 	init(ruleItems: [ClashRule], buffer: CGFloat = 8) {
-		let sizeTexts = ruleItems.map {
-			$0.size > 0 ? String(format: NSLocalizedString("size: %lld", comment: ""), $0.size) : ""
-		}
-		type = TextMeasurement.maxWidth(of: ruleItems.map(\.type), font: DashboardTheme.secondaryTextNSFont) + buffer
-		size = TextMeasurement.maxWidth(of: sizeTexts, font: DashboardTheme.secondaryTextNSFont) + buffer
-		proxy = TextMeasurement.maxWidth(of: ruleItems.compactMap(\.proxy), font: DashboardTheme.primaryTextNSFont) + buffer
+        // Many rules share the same type, provider size, and policy name.
+        // Measure unique labels only; duplicate widths cannot change the maximum.
+        let sizeTexts = Set(ruleItems.lazy.map(\.size).filter { $0 > 0 }).map {
+            String(format: NSLocalizedString("size: %lld", comment: ""), $0)
+        }
+        type = TextMeasurement.maxWidth(of: Array(Set(ruleItems.lazy.map(\.type))), font: DashboardTheme.secondaryTextNSFont) + buffer
+        size = TextMeasurement.maxWidth(of: sizeTexts, font: DashboardTheme.secondaryTextNSFont) + buffer
+        proxy = TextMeasurement.maxWidth(of: Array(Set(ruleItems.lazy.compactMap(\.proxy))), font: DashboardTheme.primaryTextNSFont) + buffer
 	}
 }
 
