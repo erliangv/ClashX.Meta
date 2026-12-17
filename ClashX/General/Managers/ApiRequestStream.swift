@@ -46,6 +46,7 @@ final class ApiRequestStream {
 
 	@MainActor
 	private struct WeakObserver {
+		let id = UUID()
 		weak var value: ApiRequestStreamDelegate?
 	}
 
@@ -179,14 +180,16 @@ final class ApiRequestStream {
 
 	@MainActor
 	private func forEachObserver(_ body: (ApiRequestStreamDelegate) async -> Void) async {
-		var remaining: [WeakObserver] = []
-		for observer in observers {
-			if let value = observer.value {
-				await body(value)
-				remaining.append(observer)
+		let snapshot = observers
+		for observer in snapshot {
+			guard let value = observer.value, observers.contains(where: { $0.id == observer.id }) else {
+				continue
 			}
+			await body(value)
 		}
-		observers = remaining
+		// Callbacks may add or remove observers while suspended. Prune the live list
+		// rather than writing back a snapshot captured before those changes.
+		observers.removeAll { $0.value == nil }
 	}
 
 	@MainActor
