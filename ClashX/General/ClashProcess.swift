@@ -10,7 +10,7 @@ import Subprocess
 
 @MainActor
 protocol ClashProcessDelegate: AnyObject {
-	func clashProcess(_ process: ClashProcess, didFailToResolveLaunchPath message: String) async
+	func clashProcess(_ process: ClashProcess, retryAfterLaunchPathError message: String) async -> Bool
 	func clashProcess(_ process: ClashProcess, didStartWith server: MetaServer) async
 	func clashProcessDidUpdateConfig(_ process: ClashProcess) async
 	func clashProcess(_ process: ClashProcess, didFailToStartWith error: Error) async
@@ -166,22 +166,7 @@ actor ClashProcess {
 			startTask = nil
 		}
 
-		coreState = .checkingLaunchPath
-		await MainActor.run {
-			ConfigManager.shared.kernelState = .checkingLaunchPath
-		}
-		// Re-resolve on every start attempt: the user may have repaired
-        // the core file or changed which core to run after a failure.
-        let paths = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
-		guard let launchPath = paths.path else {
-			coreState = .stopped
-			await MainActor.run {
-				ConfigManager.shared.kernelState = .failedToStart
-			}
-			let msg = paths.err ?? "Load internal Meta Core failed."
-			await delegate?.clashProcess(self, didFailToResolveLaunchPath: msg)
-			return
-		}
+        guard let launchPath = await resolveLaunchPathWithRetry() else { return }
 
 		var didStartCore = false
 
@@ -223,6 +208,24 @@ actor ClashProcess {
 			await handleStartError(error, didStartCore: didStartCore)
 		}
 	}
+
+    private func resolveLaunchPathWithRetry() async -> String? {
+        while !Task.isCancelled {
+            coreState = .checkingLaunchPath
+            await MainActor.run { ConfigManager.shared.kernelState = .checkingLaunchPath }
+
+            let result = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
+            if let path = result.path { return path }
+
+            coreState = .stopped
+            await MainActor.run { ConfigManager.shared.kernelState = .failedToStart }
+            let message = result.err ?? "Load internal Meta Core failed."
+            guard await delegate?.clashProcess(self, retryAfterLaunchPathError: message) == true else {
+                return nil
+            }
+        }
+        return nil
+    }
 
 	private func handleStartError(_ error: Error, didStartCore: Bool) async {
 		Logger.log("\(error)", level: .error)

@@ -441,14 +441,18 @@ extension AppDelegate: ClashProcessDelegate {
         await clashProcess.startIfNeeded(delegate: self)
 	}
 	
-    func clashProcess(_ process: ClashProcess, didFailToResolveLaunchPath message: String) async {
-		let alert = NSAlert()
+    func clashProcess(_ process: ClashProcess, retryAfterLaunchPathError message: String) async -> Bool {
+        let alert = NSAlert()
         alert.messageText = message
-		alert.alertStyle = .warning
-		alert.addButton(withTitle: NSLocalizedString("Quit", comment: ""))
-		alert.runModal()
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("Retry", comment: "Retry starting the Clash core"))
+        alert.addButton(withTitle: NSLocalizedString("Quit", comment: ""))
+        if alert.runModal() == .alertFirstButtonReturn {
+            return true
+        }
         ExitManager.shared.requestQuit(force: true)
-	}
+        return false
+    }
 
     func clashProcess(_ process: ClashProcess, didStartWith server: MetaServer) async {
 		let port = server.externalController.components(separatedBy: ":").last ?? "9090"
