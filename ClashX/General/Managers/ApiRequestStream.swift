@@ -82,6 +82,8 @@ final class ApiRequestStream {
 	@MainActor
 	private var isCoreProcessAlive = true
 	@MainActor
+	private var validatedPayloadRevision: UInt64 = 0
+	@MainActor
 	private var isTerminating = false
 
 	private let logRateLimiter = LogRateLimiter()
@@ -125,7 +127,7 @@ final class ApiRequestStream {
 			do {
 				let requiresCoreRunning = ConfigManager.shared.kernelState.isOperational
 
-				let stream = await ApiRequestTransport.req(uri, requiresCoreRunning: requiresCoreRunning).stream
+				let stream = await ApiRequestTransport.req(uri, requiresCoreRunning: requiresCoreRunning).validate().stream
 				var didConnect = false
 				for try await line in stream {
 					guard self?.isCurrentStream(type, generation: generation) == true else { return }
@@ -134,7 +136,7 @@ final class ApiRequestStream {
 						await self?.streamDidConnect(type)
 					}
 					guard self?.isCurrentStream(type, generation: generation) == true else { return }
-					await self?.streamDidReceiveMessage(type, text: line)
+					await self?.streamDidReceiveMessage(type, text: line, generation: generation)
 				}
 				await self?.streamDidDisconnect(type, error: nil, generation: generation)
 			} catch {
@@ -256,7 +258,7 @@ final class ApiRequestStream {
 	}
 
 	// MARK: Core Health Verification
-	// Stream events only trigger the check; kernel state is decided by /version + launchctl.
+	// A dropped stream requires a health check; a valid frame proves the controller has responded.
 
 	private enum CoreHealth {
 		case alive
@@ -270,6 +272,7 @@ final class ApiRequestStream {
 		let state = ConfigManager.shared.kernelState
 		guard state.isOperational || state == .disconnected else { return }
 
+		let lastPayloadRevision = validatedPayloadRevision
 		let health = await verifyCoreHealth()
 
 		// Ignore the result if the core was restarted during verification.
@@ -289,7 +292,7 @@ final class ApiRequestStream {
 			isCoreProcessAlive = false
 			await UserNotificationCenter.shared.postCoreCrashNotice()
 		case .unknown:
-			if currentState.isOperational {
+			if currentState.isOperational && validatedPayloadRevision == lastPayloadRevision {
 				ConfigManager.shared.kernelState = .disconnected
 				await notifyStreamStatusChanged()
 			}
@@ -377,17 +380,32 @@ final class ApiRequestStream {
 	}
 
 	@MainActor
-	private func streamDidReceiveMessage(_ type: StreamType, text: String) async {
+	private func recordVerifiedStreamPayload(_ type: StreamType, generation: UUID) async -> Bool {
+		guard isCurrentStream(type, generation: generation) else { return false }
+		validatedPayloadRevision &+= 1
+		isCoreProcessAlive = true
+		if ConfigManager.shared.kernelState == .disconnected {
+			ConfigManager.shared.kernelState = .running
+			await notifyStreamStatusChanged()
+		}
+		return isCurrentStream(type, generation: generation)
+	}
+
+	@MainActor
+	private func streamDidReceiveMessage(_ type: StreamType, text: String, generation: UUID) async {
 		switch type {
 		case .traffic:
 			guard let message = try? Self.decoder.decode(TrafficMessage.self, from: Data(text.utf8)) else { return }
+			guard await recordVerifiedStreamPayload(type, generation: generation) else { return }
 			await notifyTrafficUpdate(up: message.up, down: message.down)
 		case .logging:
 			guard await logRateLimiter.processLog() else { return }
 			guard let message = try? Self.decoder.decode(LogMessage.self, from: Data(text.utf8)) else { return }
+			guard await recordVerifiedStreamPayload(type, generation: generation) else { return }
 			await notifyLog(log: message.payload, level: message.type ?? "info")
 		case .memory:
 			guard let message = try? Self.decoder.decode(MemoryMessage.self, from: Data(text.utf8)) else { return }
+			guard await recordVerifiedStreamPayload(type, generation: generation) else { return }
 			await notifyMemoryUpdate(memory: message.inuse)
 		}
 	}
