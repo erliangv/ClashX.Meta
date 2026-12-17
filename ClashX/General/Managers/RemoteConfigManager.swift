@@ -223,15 +223,9 @@ class RemoteConfigManager {
         }
         config.isPlaceHolderName = false
 
-        if ICloudManager.shared.useICloudRelay.value {
-            await ConfigFileManager.shared.stopWatchConfigFile()
-        }
-        if config.name == ConfigManager.selectConfigName {
-            await ConfigFileManager.shared.pauseForNextChange()
-        }
-
+        let usesICloud = ICloudManager.shared.useICloudRelay.value
         let savePath: String?
-        if ICloudManager.shared.useICloudRelay.value {
+        if usesICloud {
             savePath = await ICloudManager.shared.getUrl()?.appendingPathComponent(Paths.configFileName(for: config.name)).path
         } else {
             savePath = Paths.localConfigPath(for: config.name)
@@ -239,13 +233,33 @@ class RemoteConfigManager {
 
         guard let savePath else { return NSLocalizedString("Download fail", comment: "") }
 
+        let configName = config.name
+        let suspendedCloudWatch = await MainActor.run {
+            guard configName == ConfigManager.selectConfigName,
+                  usesICloud == ICloudManager.shared.useICloudRelay.value else { return false }
+            if usesICloud {
+                ConfigFileManager.shared.stopWatchConfigFile()
+            } else {
+                ConfigFileManager.shared.pauseForNextChange()
+            }
+            return usesICloud
+        }
+
+        let saveError: String?
         do {
             // Replace only after the new file is written; a failed write must keep the old config.
             try newConfig.write(to: URL(fileURLWithPath: savePath), atomically: true, encoding: .utf8)
-            return nil
-        } catch let err {
-            return err.localizedDescription
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
         }
+
+        if suspendedCloudWatch {
+            // The old watcher held the replaced inode. Reattach on both success
+            // and failure, to the current selection rather than the downloaded profile.
+            await ConfigManager.watchCurrentConfigFile()
+        }
+        return saveError
     }
 
     static func createCacheConfig(string: String) -> String? {
