@@ -121,7 +121,7 @@ private extension ProxyConfigHelper {
 		}
 
 		store.register(ProxyConfigHelperMessages.StopMeta.self) { [unowned self] _ in
-			await stopMeta()
+			try await stopMeta()
 			return ProxyConfigHelperExplicitSuccess()
 		}
 
@@ -232,8 +232,8 @@ private extension ProxyConfigHelper {
     }
 
 	@MainActor
-	func stopMeta() async {
-		await metaTask.stop()
+	func stopMeta() async throws {
+		try await metaTask.stop()
 	}
 
 	@MainActor

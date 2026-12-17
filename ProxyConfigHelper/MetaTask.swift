@@ -44,7 +44,7 @@ class MetaTask: NSObject {
 
     @MainActor private var generation: UInt64 = 0
     @MainActor private var launchCommands: Task<Void, Error>?
-    @MainActor private var stopCommands: Task<Void, Never>?
+    @MainActor private var stopCommands: Task<Void, Error>?
 
     private func stdoutLogPath(_ confPath: String, server: MetaServer) -> String {
         "\(confPath)/logs/\(server.sessionId)/\(kCoreLogName)"
@@ -102,25 +102,64 @@ class MetaTask: NSObject {
     }
 
     @MainActor
-    func stop() async {
+    func stop() async throws {
         if let stopCommands {
-            await stopCommands.value
+            try await stopCommands.value
             return
         }
         generation &+= 1
         let pendingLaunch = launchCommands
         let commands = Task {
-            // Do not cancel a running launchctl call: first let it finish,
-            // then stop/unload so it cannot undo the cleanup afterwards.
+            // Wait for a running launch command so it cannot undo the shutdown.
             _ = await pendingLaunch?.result
-            _ = try? await run(.name("launchctl"), arguments: ["stop", Self.label], output: .discarded)
-            _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
-            try? FileManager.default.removeItem(atPath: Self.plistPath)
+            _ = try? await run(.path("/bin/launchctl"), arguments: ["stop", Self.label], output: .discarded)
+            let unload = try? await run(.path("/bin/launchctl"), arguments: ["unload", Self.plistPath],
+                                        output: .discarded)
+            if unload?.terminationStatus.isSuccess != true {
+                // Unload can fail because the job was already absent. Confirm
+                // that with the helper's launchd job list before removing its plist.
+                let listing = try? await run(.path("/bin/launchctl"), arguments: ["list"],
+                                             output: .string(limit: 524288))
+                guard let listing, listing.terminationStatus.isSuccess,
+                      let output = listing.standardOutput,
+                      Self.jobIsAbsent(in: output, label: Self.label) else {
+                    throw StopError.unconfirmed
+                }
+            }
+            do {
+                try FileManager.default.removeItem(atPath: Self.plistPath)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                // Already removed.
+            }
         }
         stopCommands = commands
-        await commands.value
-        launchCommands = nil
-        stopCommands = nil
+        defer {
+            launchCommands = nil
+            stopCommands = nil
+        }
+        try await commands.value
+    }
+
+    private enum StopError: LocalizedError {
+        case unconfirmed
+
+        var errorDescription: String? {
+            "Could not confirm that launchd unloaded the Mihomo job. Its launch configuration was kept."
+        }
+    }
+
+    static func jobIsAbsent(in listing: String, label: String) -> Bool {
+        let lines = listing.split(whereSeparator: \.isNewline)
+        guard let header = lines.first,
+              header.split(whereSeparator: \.isWhitespace).map(String.init) == ["PID", "Status", "Label"] else {
+            return false
+        }
+        for line in lines.dropFirst() {
+            let fields = line.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+            guard fields.count == 3 else { return false }
+            if fields[2] == label { return false }
+        }
+        return true
     }
 
     @discardableResult

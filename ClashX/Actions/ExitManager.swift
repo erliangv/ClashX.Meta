@@ -119,7 +119,11 @@ final class ExitManager {
                 // Freeze pending startup before sending stop, but keep this
                 // wait inside the exit deadline.
                 await AppDelegate.shared.clashProcess.prepareForTermination()
-                try? await PrivilegedHelperManager.shared.request(ProxyConfigHelperMessages.StopMeta())
+                do {
+                    try await PrivilegedHelperManager.shared.request(ProxyConfigHelperMessages.StopMeta())
+                } catch {
+                    Logger.log("Could not confirm core shutdown: \(error.localizedDescription)", level: .warning)
+                }
             }()
             async let restoreDNS: Void = ProxyManager.shared.disableTunForTermination()
             _ = await (stopCore, restoreDNS)
