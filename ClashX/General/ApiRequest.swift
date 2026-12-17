@@ -484,7 +484,7 @@ extension ApiRequest {
         return success
     }
 
-    static func updateTun(enable: Bool) async {
+    static func updateTun(enable: Bool) async -> Bool {
         Logger.log("update tun:\(enable)", level: .debug)
         do {
             _ = try await req(
@@ -495,8 +495,10 @@ extension ApiRequest {
             )
             .validate()
             .responseData
+            return true
         } catch {
             Logger.log("update tun failed: \(error.localizedDescription)", level: .error)
+            return false
         }
     }
 

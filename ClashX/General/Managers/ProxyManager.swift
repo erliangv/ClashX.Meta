@@ -386,7 +386,11 @@ final class ProxyManager: NSObject {
         tunApplyGeneration += 1
         let generation = tunApplyGeneration
         Logger.log("applyTunOnKernel enabled=\(enabled) generation=\(generation)")
-        await ApiRequest.updateTun(enable: enabled)
+        let kernelAccepted = await ApiRequest.updateTun(enable: enabled)
+        guard generation == tunApplyGeneration else { return false }
+        // Do not change DNS for a TUN that the kernel refused to enable.
+        // On disable, still try to restore DNS even when the kernel is gone.
+        guard !enabled || kernelAccepted else { return false }
         do {
             try await PrivilegedHelperManager.shared.request(
                 ProxyConfigHelperMessages.UpdateTun(state: enabled, dns: ConfigManager.metaTunDNS))
@@ -394,8 +398,8 @@ final class ProxyManager: NSObject {
         } catch {
             Logger.log("UpdateTun(\(enabled)) failed: \(error.localizedDescription)", level: .warning)
         }
-        // Discard stale completion — a newer applyTunOnKernel already ran.
-        guard generation == tunApplyGeneration else { return false }
+        // The runtime flag describes the kernel, not whether XPC answered.
+        guard generation == tunApplyGeneration, kernelAccepted else { return false }
         runtimeState.tunActive = enabled
         return true
     }
