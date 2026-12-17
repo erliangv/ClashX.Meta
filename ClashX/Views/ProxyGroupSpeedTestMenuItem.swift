@@ -114,6 +114,13 @@ private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
             setNeedsDisplay()
         }
 
+        Logger.log("Manual benchmark (group) started: \(allNames.count) entries")
+        var responded = 0
+        defer {
+            let status = Task.isCancelled ? "cancelled" : "finished"
+            Logger.log("Manual benchmark (group) \(status): \(responded)/\(allNames.count) entries returned delay")
+        }
+
         let testing = NSLocalizedString("Testing", comment: "")
         for name in allNames {
             NotificationCenter.default.post(
@@ -123,6 +130,7 @@ private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
         }
 
         let publish: (String, Int) -> Void = { name, delay in
+            if delay > 0 { responded += 1 }
             let text = delay > 0 ? "\(delay) ms" : NSLocalizedString("fail", comment: "")
             NotificationCenter.default.post(
                 name: .speedTestFinishForProxy, object: nil,

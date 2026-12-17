@@ -82,26 +82,36 @@ final class ProxyHealthCheckManager {
 
         UserNotificationCenter.shared.postSpeedTestBeginNotice()
         isSpeedTesting = true
+        Logger.log("Manual benchmark (all) started")
         defer {
             UserNotificationCenter.shared.postSpeedTestFinishNotice()
             isSpeedTesting = false
         }
 
         let resp = await ApiRequest.getMergedProxyData()
+        let providers = resp.enclosingProviderResp?.providers.keys.map { $0 } ?? []
+        let nodes = resp.proxiesMap["GLOBAL"]?.all ?? []
+        var responded = 0
 
-        await withTaskGroup(of: Void.self) { group in
-            resp.enclosingProviderResp?.providers.forEach { name, _ in
+        // nil denotes a provider health check, whose result is logged separately.
+        await withTaskGroup(of: Bool?.self) { group in
+            for name in providers {
                 group.addTask {
                     await self.healthCheck(proxy: name)
+                    return nil
                 }
             }
-
-            resp.proxiesMap["GLOBAL"]?.all?.forEach { proxy in
+            for proxy in nodes {
                 group.addTask {
-                    _ = await ApiRequest.getProxyDelay(proxyName: proxy)
+                    await ApiRequest.getProxyDelay(proxyName: proxy) > 0
                 }
+            }
+            for await result in group where result == true {
+                responded += 1
             }
         }
+        let status = Task.isCancelled ? "cancelled" : "finished"
+        Logger.log("Manual benchmark (all) \(status): \(responded)/\(nodes.count) node responses, \(providers.count) provider checks requested")
     }
 }
 
