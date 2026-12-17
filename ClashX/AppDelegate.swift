@@ -19,6 +19,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private var isSwitchingProxyMode = false
     @MainActor private var configMenuGeneration: UInt64 = 0
     @MainActor private var statusMenuInitialized = false
+    @MainActor private var systemProxyMenuUpdateInFlight = false
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -566,10 +567,27 @@ extension AppDelegate {
     }
 
     @IBAction func actionSetSystemProxy(_ sender: Any?) {
-        let enable = proxySettingMenuItem.state != .on
-        Task {
-            await ProxyManager.shared.setSystemProxyEnabled(enable)
+        Task { @MainActor in
+            await changeSystemProxyFromMenu()
         }
+    }
+
+    @MainActor
+    private func changeSystemProxyFromMenu() async {
+        guard statusMenuInitialized, !systemProxyMenuUpdateInFlight,
+              let item = proxySettingMenuItem else { return }
+        let enable = item.state != .on
+        let originalTitle = item.title
+        systemProxyMenuUpdateInFlight = true
+        item.title = NSLocalizedString("Changing system proxy…", comment: "")
+        item.isEnabled = false
+        defer {
+            systemProxyMenuUpdateInFlight = false
+            item.title = originalTitle
+            item.state = menuState(forSystemProxy: ProxyManager.shared.state)
+            item.isEnabled = true
+        }
+        await ProxyManager.shared.setSystemProxyEnabled(enable)
     }
 
     @IBAction func actionCopyExportCommand(_ sender: NSMenuItem) {
@@ -830,6 +848,8 @@ extension AppDelegate: NSMenuItemValidation {
             }
         }
         switch menuItem.action {
+        case #selector(actionSetSystemProxy(_:)):
+            return !systemProxyMenuUpdateInFlight
         case #selector(toggleAutomaticAppUpdateChecks(_:)):
             guard let updater = updaterController?.updater else { return false }
             menuItem.state = updater.automaticallyChecksForUpdates ? .on : .off
