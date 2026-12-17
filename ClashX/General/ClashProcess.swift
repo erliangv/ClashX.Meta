@@ -384,11 +384,17 @@ actor ClashProcess {
 			throw StartMetaError.pushConfigFailed("compose config failed")
 		}
 
-		if let error = await ApiRequest.requestConfigUpdate(configPath: composedPath) {
-			throw StartMetaError.pushConfigFailed(error)
-		}
-
-		await delegate?.clashProcessDidUpdateConfig(self)
+        switch await ApiRequest.requestConfigUpdate(configPath: composedPath) {
+        case .rejected(let error):
+            throw StartMetaError.pushConfigFailed(error)
+        case .applied(let lanWarning):
+            try Task.checkCancellation()
+            await delegate?.clashProcessDidUpdateConfig(self)
+            try Task.checkCancellation()
+            if let lanWarning {
+                await ConfigReloadManager.showLANUpdateWarning(lanWarning)
+            }
+        }
 	}
 
 	private func usedPorts() async -> String? {

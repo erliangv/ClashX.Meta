@@ -81,7 +81,7 @@ final class ConfigOverride {
 
         Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
         applySnifferOverride(&yaml)
-        applyTunOverride(&yaml)
+        Self.applyTunOverride(&yaml, enable: tunEnable)
     }
 
     static func applyProxyPortOverride(_ yaml: inout Node, preferred: Int?) {
@@ -120,15 +120,13 @@ final class ConfigOverride {
         }
     }
 
-    @MainActor
-    private func applyTunOverride(_ yaml: inout Node) {
-        if yaml["tun"] != nil {
-            if let tunEnable = tunEnable {
-                yaml["tun"]!["enable"] = .init("\(tunEnable)")
-            }
-        } else {
+    static func applyTunOverride(_ yaml: inout Node, enable: Bool?) {
+        if let tun = yaml["tun"], tun.null == nil {
+            guard let enable, tun.mapping != nil else { return }
+            yaml["tun"]?["enable"] = .init("\(enable)")
+        } else if yaml["tun"] == nil || enable != nil {
             yaml["tun"] = [
-                "enable": .init("\(tunEnable ?? false)"),
+                "enable": .init("\(enable ?? false)"),
                 "auto-route": "true",
                 "auto-detect-interface": "true",
                 "dns-hijack": [

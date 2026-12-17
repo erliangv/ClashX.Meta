@@ -100,10 +100,11 @@ final class ConfigReloadManager {
 
         // A background update must not reload a different profile chosen during I/O.
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
-        let err = await ApiRequest.requestConfigUpdate(configPath: composedPath)
-        if let err {
-            UpdateConfigAction.showError(text: err, configName: config)
-            return err
+        let outcome = await ApiRequest.requestConfigUpdate(configPath: composedPath)
+        guard case .applied(let lanWarning) = outcome else {
+            let error = outcome.diagnostic ?? "Config reload failed"
+            UpdateConfigAction.showError(text: error, configName: config)
+            return error
         }
 
         if let newConfigName = configName {
@@ -112,7 +113,9 @@ final class ConfigReloadManager {
 
         await handleClashConfigUpdated()
 
-        if showNotification {
+        if let lanWarning {
+            Self.showLANUpdateWarning(lanWarning)
+        } else if showNotification {
             UserNotificationCenter.shared.post(
                 title: NSLocalizedString("Reload Config Succeed", comment: ""),
                 info: NSLocalizedString("Success", comment: "")
@@ -120,6 +123,14 @@ final class ConfigReloadManager {
         }
 
         return nil
+    }
+
+    static func showLANUpdateWarning(_ warning: String) {
+        UserNotificationCenter.shared.post(
+            title: NSLocalizedString("Configuration reloaded, but LAN settings could not be applied.", comment: ""),
+            info: warning,
+            notiOnly: false
+        )
     }
 
     func handleClashConfigUpdated(isInitialApply: Bool = false) async {

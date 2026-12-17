@@ -74,6 +74,16 @@
         }
       }
     },
+    "Configuration reloaded, but LAN settings could not be applied." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置已重载，但未能应用局域网设置。"
+          }
+        }
+      }
+    },
     "Proxy port %d is in use. Choose another port in Settings or enter 0 to follow the profile." : {
       "localizations" : {
         "zh-Hans" : {

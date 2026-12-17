@@ -132,7 +132,7 @@ class ApiRequest {
         }
 
         guard ICloudManager.shared.useICloudRelay.value else {
-            return await requestConfigUpdate(configPath: path)
+            return await requestConfigUpdate(configPath: path).diagnostic
         }
 
         #warning("icloud operation not permitted")
@@ -147,7 +147,7 @@ class ApiRequest {
             return "clashx_meta_config error \(error)"
         }
 
-        return await requestConfigUpdate(configPath: tempPath)
+        return await requestConfigUpdate(configPath: tempPath).diagnostic
     }
 
     // Mihomo's non-forced config reload intentionally retains its existing listeners.
@@ -175,12 +175,24 @@ class ApiRequest {
         ]
     }
 
-    static func requestConfigUpdate(configPath: String) async -> ErrorString? {
+    enum ConfigUpdateResult {
+        case applied(lanWarning: ErrorString?)
+        case rejected(ErrorString)
+
+        var diagnostic: ErrorString? {
+            switch self {
+            case .applied(let warning): return warning
+            case .rejected(let error): return error
+            }
+        }
+    }
+
+    static func requestConfigUpdate(configPath: String) async -> ConfigUpdateResult {
         let placeHolderErrorDesp = "Error occoured, Please try to fix it by restarting ClashX. "
         let lanParameters: [String: Any]?
         if RemoteControlManager.selectConfig == nil {
             guard let parameters = lanSettings(forConfigAt: configPath) else {
-                return "Unable to read local configuration for LAN settings."
+                return .rejected("Unable to read local configuration for LAN settings.")
             }
             lanParameters = parameters
         } else {
@@ -197,23 +209,23 @@ class ApiRequest {
             .response
 
         if response.httpResponse?.statusCode == 204 {
-            guard let lanParameters else { return nil }
+            guard let lanParameters else { return .applied(lanWarning: nil) }
             let lan = await req("/configs", method: .PATCH, parameters: lanParameters, encoding: .json,
                                 requiresLocalCore: true)
                 .validate()
                 .response
             if let error = lan.error {
                 Logger.log("Apply profile LAN settings failed: \(error.localizedDescription)", level: .error)
-                return error.localizedDescription
+                return .applied(lanWarning: error.localizedDescription)
             }
-            return nil
+            return .applied(lanWarning: nil)
         }
 
         let err = JSON(response.data ?? Data())["message"].string
             ?? response.error?.localizedDescription
             ?? placeHolderErrorDesp
         Logger.log(err)
-        return err
+        return .rejected(err)
     }
 
     static func updateOutBoundMode(mode: ClashProxyMode) async -> Bool {
