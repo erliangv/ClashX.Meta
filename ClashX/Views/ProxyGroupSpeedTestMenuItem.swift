@@ -59,6 +59,7 @@ extension ProxyGroupSpeedTestMenuItem: ProxyGroupMenuHighlightDelegate {
 
 private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
     private let label: NSTextField
+    private var isBenchmarking = false
 
     init(_ title: String) {
         label = VibrancyTextField(labelWithString: title)
@@ -92,35 +93,54 @@ private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
 
     @MainActor
     private func startBenchmark() async {
-        guard let group = (enclosingMenuItem as? ProxyGroupSpeedTestMenuItem)?.proxyGroup
-        else { return }
-
-        label.stringValue = NSLocalizedString("Testing", comment: "")
-        enclosingMenuItem?.isEnabled = false
-        setNeedsDisplay()
-
-        let delays = await ProxyHealthCheckManager.shared.getGroupDelay(groupName: group.name)
-        guard let menu = enclosingMenuItem else { return }
-
-        group.all?.forEach { proxyName in
-            var delayStr = NSLocalizedString("fail", comment: "")
-            var delay = 0
-            if let d = delays[proxyName], d != 0 {
-                delayStr = "\(d) ms"
-                delay = d
-            }
-
-            NotificationCenter.default.post(
-                name: .speedTestFinishForProxy,
-                object: nil,
-                userInfo: ["proxyName": proxyName,
-                           "delay": delayStr,
-                           "rawValue": delay])
+        guard !isBenchmarking,
+              let item = enclosingMenuItem as? ProxyGroupSpeedTestMenuItem else { return }
+        let group = item.proxyGroup
+        let mode = group.speedtestAble
+        let allNames = group.all ?? []
+        let independent = !mode.isEmpty && mode.count == allNames.count && mode.allSatisfy {
+            if case .proxy = $0 { return true }
+            return false
         }
 
-        label.stringValue = menu.title
-        menu.isEnabled = true
+        isBenchmarking = true
+        label.stringValue = NSLocalizedString("Testing", comment: "")
+        item.isEnabled = false
         setNeedsDisplay()
+        defer {
+            isBenchmarking = false
+            label.stringValue = item.title
+            item.isEnabled = true
+            setNeedsDisplay()
+        }
+
+        let testing = NSLocalizedString("Testing", comment: "")
+        for name in allNames {
+            NotificationCenter.default.post(
+                name: .speedTestFinishForProxy, object: nil,
+                userInfo: ["proxyName": name, "delay": testing]
+            )
+        }
+
+        let publish: (String, Int) -> Void = { name, delay in
+            let text = delay > 0 ? "\(delay) ms" : NSLocalizedString("fail", comment: "")
+            NotificationCenter.default.post(
+                name: .speedTestFinishForProxy, object: nil,
+                userInfo: ["proxyName": name, "delay": text, "rawValue": max(0, delay)]
+            )
+        }
+
+        if independent {
+            await ProxyBenchmark.run(allNames, test: { name in
+                await ApiRequest.getProxyDelay(proxyName: name)
+            }, onResult: publish)
+        } else {
+            // Keep Mihomo's existing group semantics for provider and nested groups.
+            let delays = await ProxyHealthCheckManager.shared.getGroupDelay(groupName: group.name)
+            for name in allNames {
+                publish(name, delays[name] ?? 0)
+            }
+        }
     }
 }
 

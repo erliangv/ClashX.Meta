@@ -104,3 +104,34 @@ final class ProxyHealthCheckManager {
         }
     }
 }
+
+// Bound the number of outstanding requests and report each result as it arrives.
+@MainActor
+enum ProxyBenchmark {
+    static func run(
+        _ names: [String],
+        test: @escaping @Sendable (String) async -> Int,
+        onResult: (String, Int) -> Void
+    ) async {
+        var seen = Set<String>()
+        var pending = names.filter { seen.insert($0).inserted }.makeIterator()
+
+        await withTaskGroup(of: (String, Int).self) { group in
+            for _ in 0..<3 {
+                guard let name = pending.next(), !Task.isCancelled else { break }
+                group.addTask { (name, await test(name)) }
+            }
+
+            while let (name, delay) = await group.next() {
+                guard !Task.isCancelled else {
+                    group.cancelAll()
+                    return
+                }
+                onResult(name, delay)
+                if let next = pending.next() {
+                    group.addTask { (next, await test(next)) }
+                }
+            }
+        }
+    }
+}
