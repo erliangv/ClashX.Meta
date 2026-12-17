@@ -12,6 +12,8 @@ final class ConfigReloadManager {
     static let shared = ConfigReloadManager()
 
     private var remoteControlResetTask: Task<Void, Never>?
+    private var queuedConfigUpdate: Task<ErrorString?, Never>?
+    private var configUpdateSequence: UInt64 = 0
 
     private init() {}
 
@@ -56,6 +58,32 @@ final class ConfigReloadManager {
         configName: String? = nil,
         showNotification: Bool = true,
         onlyIfSelected expectedConfig: String? = nil
+    ) async -> ErrorString? {
+        // Keep composing and applying a profile in the same ordered operation.
+        // Older I/O must not overtake a newer selection at the kernel or on disk.
+        configUpdateSequence &+= 1
+        let sequence = configUpdateSequence
+        let previous = queuedConfigUpdate
+        let task = Task { @MainActor in
+            _ = await previous?.value
+            return await applyConfigUpdate(
+                configName: configName,
+                showNotification: showNotification,
+                expectedConfig: expectedConfig
+            )
+        }
+        queuedConfigUpdate = task
+        let result = await task.value
+        if configUpdateSequence == sequence {
+            queuedConfigUpdate = nil
+        }
+        return result
+    }
+
+    private func applyConfigUpdate(
+        configName: String?,
+        showNotification: Bool,
+        expectedConfig: String?
     ) async -> ErrorString? {
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         await AppDelegate.shared.startProxyCore()
