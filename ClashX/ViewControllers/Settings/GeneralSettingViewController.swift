@@ -56,7 +56,8 @@ class GeneralSettingViewController: NSViewController {
             .map { $0 ? .on : .off }
             .bind(to: launchAtLoginButton.rx.state)
             .disposed(by: disposeBag)
-        launchAtLoginButton.rx.state.map { $0 == .on }.subscribe {
+        // Opening Settings must not register or unregister the app.
+        launchAtLoginButton.rx.state.skip(1).map { $0 == .on }.subscribe {
             LaunchAtLogin.shared.isEnabled = $0
         }.disposed(by: disposeBag)
 

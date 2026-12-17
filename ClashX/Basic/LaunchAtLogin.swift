@@ -23,12 +23,16 @@ public class LaunchAtLogin {
             return LoginServiceKit.isExistLoginItems()
         }
         set {
-            if newValue {
-                LoginServiceKit.addLoginItems()
-            } else {
-                LoginServiceKit.removeLoginItems()
+            if newValue != isEnabled {
+                if newValue {
+                    LoginServiceKit.addLoginItems()
+                } else {
+                    LoginServiceKit.removeLoginItems()
+                }
             }
-            isLaunchAtLoginEnabledRelay.accept(newValue)
+            // Registration can fail or require approval; publish the OS state,
+            // not the requested value. Re-emit even if the UI must roll back.
+            isLaunchAtLoginEnabledRelay.accept(isEnabled)
         }
     }
 
