@@ -299,6 +299,38 @@ class ApiRequest {
         return response.httpResponse?.statusCode == 204
     }
 
+    // The menu keeps its installed rows if an endpoint temporarily fails.
+    // Other API consumers retain their existing best-effort behavior.
+    static func requestProxyMenuSnapshot() async -> (proxies: ClashProxyResp, providersAvailable: Bool)? {
+        async let proxyRequest = req("/proxies").validate().responseData
+        async let providerRequest = req("/providers/proxies").response
+        do {
+            let data = try await proxyRequest
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let entries = root["proxies"] as? [String: Any] else { return nil }
+            let proxies = ClashProxyResp(data)
+            // A partially decoded response is not a reliable menu structure.
+            guard proxies.proxiesMap.count == entries.count else { return nil }
+            let response = await providerRequest
+            let status = response.httpResponse?.statusCode ?? 0
+            if (200..<300).contains(status),
+               let data = response.data,
+               let providers = try? ApiRequestTransport.makeJSONDecoder().decode(ClashProviderResp.self, from: data) {
+                proxies.updateProvider(providers)
+                return (proxies, true)
+            }
+            // Older remote cores may not implement this endpoint.
+            if status == 404 || status == 405 {
+                proxies.updateProvider(ClashProviderResp())
+                return (proxies, true)
+            }
+            return (proxies, false)
+        } catch {
+            Logger.log("Failed to read proxy menu snapshot: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     static func getMergedProxyData() async -> ClashProxyResp {
         async let provider = requestProxyProviderList()
         async let proxyInfo = requestProxyGroupList()

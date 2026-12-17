@@ -11,7 +11,58 @@ import RxCocoa
 import SwiftyJSON
 
 class MenuItemFactory {
+    // Retain the model backing the installed menu's weak group/provider links.
     private static var cachedProxyData: ClashProxyResp?
+    private static var cachedProxyShape: ProxyMenuShape?
+
+    private struct ProxyMenuShape: Equatable {
+        struct Member: Equatable {
+            let name: String
+            let type: ClashProxyType?
+            let provider: String?
+        }
+
+        struct Group: Equatable {
+            let name: String
+            let type: ClashProxyType
+            let hidden: Bool
+            let members: [Member]
+        }
+
+        let isGlobal: Bool
+        let hideState: Int
+        let usesCustomViews: Bool
+        let showsCurrentProxy: Bool
+        let groups: [Group]
+        let httpProviders: [String]
+    }
+
+    private static func makeProxyMenuShape(_ info: ClashProxyResp, orderedGroups: [ClashProxy]) -> ProxyMenuShape {
+        ProxyMenuShape(
+            isGlobal: ConfigManager.shared.currentConfig?.mode == .global,
+            hideState: hideUnselectable,
+            usesCustomViews: useViewToRenderProxy,
+            showsCurrentProxy: !Settings.disableShowCurrentProxyInMenu,
+            groups: orderedGroups.map { group in
+                ProxyMenuShape.Group(name: group.name, type: group.type, hidden: group.hidden == true,
+                    members: (group.all ?? []).map { name in
+                        let member = info.proxiesMap[name]
+                        return ProxyMenuShape.Member(name: name, type: member?.type,
+                                                    provider: member?.enclosingProvider?.name)
+                    })
+            },
+            httpProviders: info.enclosingProviderResp?.allProviders.values
+                .filter { $0.vehicleType == .HTTP }.map(\.name).sorted() ?? []
+        )
+    }
+
+    private static func orderedProxyGroups(_ info: ClashProxyResp) -> [ClashProxy] {
+        info.proxyGroups.sorted {
+            let lhs = info.proxiesSortMap[$0.name] ?? -1
+            let rhs = info.proxiesSortMap[$1.name] ?? -1
+            return lhs == rhs ? $0.name < $1.name : lhs < rhs
+        }
+    }
 
 	static var useViewToRenderProxy: Bool = AppDelegate.isAboveMacOS152
 
@@ -31,10 +82,17 @@ class MenuItemFactory {
 
     @MainActor
     static func refreshExistingMenuItems() async {
-        let info = await ApiRequest.getMergedProxyData()
-        guard !info.proxiesMap.isEmpty else { return }
-        if Set(info.proxiesMap.keys) != cachedProxyData.map({ Set($0.proxiesMap.keys) }) {
-            await refreshMenuItems(mergedData: info)
+        guard let snapshot = await ApiRequest.requestProxyMenuSnapshot(), !Task.isCancelled else { return }
+        let info = snapshot.proxies
+
+        // An unavailable provider endpoint must not make a working menu lose rows.
+        // A server without provider data can still show its base menu on first load.
+        guard snapshot.providersAvailable || cachedProxyData?.enclosingProviderResp == nil else { return }
+
+        let groups = orderedProxyGroups(info)
+        let shape = makeProxyMenuShape(info, orderedGroups: groups)
+        if shape != cachedProxyShape {
+            await refreshMenuItems(mergedData: info, orderedGroups: groups, shape: shape)
             return
         }
 
@@ -45,8 +103,11 @@ class MenuItemFactory {
 
     @MainActor
     static func recreateProxyMenuItems() async {
-        let proxyInfo = await ApiRequest.getMergedProxyData()
-        await refreshMenuItems(mergedData: proxyInfo)
+        guard let snapshot = await ApiRequest.requestProxyMenuSnapshot(), !Task.isCancelled,
+              snapshot.providersAvailable || cachedProxyData?.enclosingProviderResp == nil else { return }
+        let groups = orderedProxyGroups(snapshot.proxies)
+        let shape = makeProxyMenuShape(snapshot.proxies, orderedGroups: groups)
+        await refreshMenuItems(mergedData: snapshot.proxies, orderedGroups: groups, shape: shape)
     }
 
     @MainActor
@@ -56,16 +117,20 @@ class MenuItemFactory {
     }
 
     @MainActor
-    static func refreshMenuItems(mergedData proxyInfo: ClashProxyResp?) async {
+    private static func refreshMenuItems(
+        mergedData proxyInfo: ClashProxyResp,
+        orderedGroups: [ClashProxy],
+        shape: ProxyMenuShape
+    ) async {
         let leftPadding = AppDelegate.shared.hasMenuSelected()
-        guard let proxyInfo, !proxyInfo.proxiesMap.isEmpty else { return }
 
         let hideState = NSControl.StateValue(rawValue: hideUnselectable)
 
         var menuItems = [NSMenuItem]()
         var collapsedItems = [NSMenuItem]()
 
-        for proxy in proxyInfo.proxyGroups {
+        for proxy in orderedGroups {
+            guard proxy.hidden != true else { continue }
             var menu: NSMenuItem?
             switch proxy.type {
             case .select: menu = generateSelectorMenuItem(proxyGroup: proxy, proxyInfo: proxyInfo, leftPadding: leftPadding)
@@ -80,10 +145,6 @@ class MenuItemFactory {
             guard let menu = menu else {
                 continue
             }
-			
-			if let hidden = proxy.hidden, hidden {
-				continue
-			}
 
             switch hideState {
             case .mixed where [.urltest, .fallback, .loadBalance, .relay].contains(proxy.type):
@@ -110,6 +171,7 @@ class MenuItemFactory {
         updateProxyList(withMenus: items)
         // Remember the menu we actually installed, including rebuilds from menu opening.
         cachedProxyData = proxyInfo
+        cachedProxyShape = shape
 
         refreshProxyProviderMenuItems(mergedData: proxyInfo)
         await recreateRuleProvidersMenuItems()
