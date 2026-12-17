@@ -260,35 +260,37 @@ actor ClashProcess {
 	}
 	
 	private func prepareConfigFile() async throws {
-		let configName = ConfigManager.selectConfigName
-		guard let path = await ApiRequest.findConfigPath(configName: configName) else {
-			throw StartMetaError.configMissing
-		}
+        let configName = ConfigManager.savedConfigName
+        guard let path = await ApiRequest.findConfigPath(configName: configName) else {
+            throw StartMetaError.configMissing
+        }
 
-		if FileManager.default.fileExists(atPath: path) {
-			return
-		}
+        if FileManager.default.isReadableFile(atPath: path) {
+            ConfigManager.useTemporaryConfig(nil, whileSavedNameIs: configName)
+            return
+        }
 
-		Logger.log("\(configName) not exists")
-		if let config = RemoteConfigManager.shared.configs.first(where: { $0.name == configName }) {
-			Logger.log("Try to download remote config \(configName)")
-			if let error = await RemoteConfigManager.updateConfig(config: config) {
-				Logger.log("Download remote config failed, \(error)")
-				throw StartMetaError.remoteConfigMissing
-			}
+        Logger.log("Selected configuration unavailable: \(configName)")
+        if let config = RemoteConfigManager.shared.configs.first(where: { $0.name == configName }) {
+            if let error = await RemoteConfigManager.updateConfig(config: config) {
+                Logger.log("Download remote config failed, \(error)")
+                throw StartMetaError.remoteConfigMissing
+            }
+            guard FileManager.default.isReadableFile(atPath: path) else {
+                throw StartMetaError.remoteConfigMissing
+            }
+            ConfigManager.useTemporaryConfig(nil, whileSavedNameIs: configName)
+            return
+        }
 
-			Logger.log("Download remote config success")
-			return
-		}
-
-		if configName != "config" {
-			ConfigManager.selectConfigName = "config"
-		}
-
-		Logger.log("Try to copy default config")
-		ICloudManager.shared.setup()
-		await ConfigFileManager.copySampleConfigIfNeed()
-	}
+        Logger.log("Using the default configuration for this session")
+        await ConfigFileManager.copySampleConfigIfNeed()
+        guard let fallbackPath = await ApiRequest.findConfigPath(configName: "config"),
+              FileManager.default.isReadableFile(atPath: fallbackPath) else {
+            throw StartMetaError.configMissing
+        }
+        ConfigManager.useTemporaryConfig("config", whileSavedNameIs: configName)
+    }
 
 	private func generateInitConfig() async throws -> ClashMetaConfig.Config {
 		let paths = try await safePaths()

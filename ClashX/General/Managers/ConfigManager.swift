@@ -70,16 +70,38 @@ class ConfigManager {
 
     // MARK: - Config Selection
 
+    private static let selectionLock = NSLock()
+    private static var temporaryConfigName: String?
+
+    static var savedConfigName: String {
+        UserDefaults.standard.string(forKey: "selectConfigName") ?? "config"
+    }
+
     static var selectConfigName: String {
         get {
-            return UserDefaults.standard.string(forKey: "selectConfigName") ?? "config"
+            selectionLock.lock()
+            defer { selectionLock.unlock() }
+            return temporaryConfigName ?? savedConfigName
         }
         set {
+            selectionLock.lock()
             UserDefaults.standard.set(newValue, forKey: "selectConfigName")
-            Task {
-                await watchCurrentConfigFile()
-            }
+            temporaryConfigName = nil
+            selectionLock.unlock()
+            Task { await watchCurrentConfigFile() }
         }
+    }
+
+    // Change the running config without rewriting the user's saved selection.
+    static func useTemporaryConfig(_ name: String?, whileSavedNameIs expected: String) {
+        selectionLock.lock()
+        guard savedConfigName == expected else {
+            selectionLock.unlock()
+            return
+        }
+        temporaryConfigName = name
+        selectionLock.unlock()
+        Task { await watchCurrentConfigFile() }
     }
 
     @MainActor
