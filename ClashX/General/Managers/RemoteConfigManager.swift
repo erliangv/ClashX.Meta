@@ -285,6 +285,7 @@ class RemoteConfigManager {
             return "Create verify config file failed"
         }
         
+        defer { try? FileManager.default.removeItem(atPath: confPath) }
         return ClashProcess.verify(kConfigFolderPath, confFilePath: confPath)
     }
     
@@ -293,27 +294,34 @@ class RemoteConfigManager {
             return (string, nil)
         }
         
-        guard let confPath = createCacheConfig(string: string) else {
-            return (nil, "Create verify config file failed")
-        }
-        
-        let agePath = confPath + ".age"
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("clashx-decrypt-\(UUID().uuidString)", isDirectory: true)
         do {
-            try FileManager.default.moveItem(atPath: confPath, toPath: agePath)
+            // The decryptor creates the plaintext itself. A private parent
+            // directory protects it regardless of the child's default umask.
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                                   attributes: [.posixPermissions: 0o700])
         } catch {
             return (nil, NSLocalizedString("Create age config file failed", comment: "") + ", \(error.localizedDescription)")
         }
-        
-        if let error = ClashProcess.ageDecrypt(key: key, inputPath: agePath, outputPath: confPath) {
+        defer { try? fm.removeItem(at: directory) }
+
+        let encrypted = directory.appendingPathComponent("config.yaml.age")
+        let plaintext = directory.appendingPathComponent("config.yaml")
+        do {
+            try string.write(to: encrypted, atomically: true, encoding: .utf8)
+        } catch {
+            return (nil, NSLocalizedString("Create age config file failed", comment: "") + ", \(error.localizedDescription)")
+        }
+
+        if let error = ClashProcess.ageDecrypt(key: key, inputPath: encrypted.path, outputPath: plaintext.path) {
             return (nil, error)
         }
-        
-        if let data = FileManager.default.contents(atPath: confPath),
-           let newStr = String(data: data, encoding: .utf8) {
-            return (newStr, nil)
-        } else {
+
+        guard let decrypted = try? String(contentsOf: plaintext, encoding: .utf8) else {
             return (nil, NSLocalizedString("Load decrypted config failed", comment: ""))
         }
+        return (decrypted, nil)
     }
 
     static func showAdd() {
