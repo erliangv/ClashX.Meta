@@ -36,14 +36,47 @@ private actor ICloudFileSystem {
             return false
         }
 
-        let files = try? FileManager.default.contentsOfDirectory(atPath: documentsURL.path)
-        guard files?.isEmpty == true else {
+        do {
+            let seeded = try ICloudConfigBootstrap.seedIfNeeded(
+                in: documentsURL,
+                sample: URL(fileURLWithPath: sampleConfigPath)
+            )
+            if seeded, !FileManager.default.fileExists(atPath: defaultConfigPath) {
+                do {
+                    try FileManager.default.copyItem(atPath: sampleConfigPath, toPath: defaultConfigPath)
+                } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                    // Another startup task already created the local fallback.
+                } catch {
+                    // The local fallback is independent of cloud availability.
+                    Logger.log("Could not create the local default config: \(error)")
+                }
+            }
             return true
+        } catch {
+            Logger.log("Could not prepare the iCloud default config: \(error)")
+            return false
         }
+    }
+}
 
-        try? FileManager.default.copyItem(atPath: sampleConfigPath, toPath: defaultConfigPath)
-        try? FileManager.default.copyItem(atPath: sampleConfigPath, toPath: documentsURL.appendingPathComponent("config.yaml").path)
-        return true
+private enum ICloudConfigBootstrap {
+    /// Do not seed over an existing profile or a not-yet-downloaded iCloud placeholder.
+    /// Only ignore known directory metadata, not arbitrary hidden files.
+    static func seedIfNeeded(in documents: URL, sample: URL) throws -> Bool {
+        let files = try FileManager.default.contentsOfDirectory(atPath: documents.path)
+        guard files.allSatisfy({ $0 == ".DS_Store" }) else { return false }
+
+        let destination = documents.appendingPathComponent("config.yaml")
+        do {
+            try FileManager.default.copyItem(at: sample, to: destination)
+            return true
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            // Sync may have populated the path since enumeration. Never overwrite it.
+            guard try destination.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw error
+            }
+            return false
+        }
     }
 }
 
