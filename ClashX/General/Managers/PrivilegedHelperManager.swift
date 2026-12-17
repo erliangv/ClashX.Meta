@@ -50,6 +50,7 @@ final class PrivilegedHelperManager {
     let isHelperCheckFinishedRelay = BehaviorRelay<Bool>(value: false)
 
     private var cancelInstallCheck = false
+    @MainActor private var installCheckRunning = false
     private let useLegacyInstall = true
     private var connection: NSXPCConnection?
     private var _helper: ProxyConfigRemoteProcessProtocol?
@@ -76,19 +77,29 @@ final class PrivilegedHelperManager {
 
     @MainActor
     func checkInstall() async {
+        guard !cancelInstallCheck, !installCheckRunning else { return }
+        installCheckRunning = true
+        defer { installCheckRunning = false }
+
         Logger.log("checkInstall", level: .debug)
         let status = await getHelperStatus()
         Logger.log("check result: \(status)", level: .debug)
 
-        switch status {
-        case .noFound:
-            await resolveRequiresApprovalIfNeeded()
-            fallthrough
-        case .needUpdate:
-            Logger.log("need to install helper", level: .debug)
-            await notifyInstall()
-        case .installed:
+        if status == .installed {
             isHelperCheckFinishedRelay.accept(true)
+            return
+        }
+        if status == .noFound, await openHelperApprovalSettingsIfNeeded() {
+            return
+        }
+
+        // At most one attempt per check. Never re-enter the install alert
+        // after authorization was canceled or the helper stayed unavailable.
+        guard await notifyInstall() else { return }
+        if await getHelperStatus() == .installed {
+            isHelperCheckFinishedRelay.accept(true)
+        } else if !(await openHelperApprovalSettingsIfNeeded()) {
+            NSAlert.alert(with: AsyncHelperError.unavailable.localizedDescription)
         }
     }
 
@@ -300,11 +311,11 @@ final class PrivilegedHelperManager {
     }
 
     @MainActor
-    private func resolveRequiresApprovalIfNeeded() async {
-        guard #available(macOS 13, *) else { return }
+    private func openHelperApprovalSettingsIfNeeded() async -> Bool {
+        guard #available(macOS 13, *) else { return false }
 
         let status = SMAppService.statusForLegacyPlist(at: launchDaemonPlistURL())
-        guard status == .requiresApproval else { return }
+        guard status == .requiresApproval else { return false }
 
         let alert = NSAlert()
         let notice = NSLocalizedString("ClashX use a daemon helper to setup your system proxy. Please enable ClashX in the Login Items under the Allow in the Background section and relaunch the app", comment: "")
@@ -314,9 +325,10 @@ final class PrivilegedHelperManager {
         alert.addButton(withTitle: NSLocalizedString("Reset Daemon", comment: ""))
         if alert.runModal() == .alertFirstButtonReturn {
             SMAppService.openSystemSettingsLoginItems()
-        } else {
-            await removeInstallHelper()
+            return true
         }
+        await removeInstallHelper()
+        return false
     }
 
     private func helperBundleURL() -> URL {
@@ -336,30 +348,19 @@ extension PrivilegedHelperManager {
 	// MARK: Install Flow
 
     @MainActor
-    private func notifyInstall() async {
+    private func notifyInstall() async -> Bool {
         guard showInstallHelperAlert() else { exit(0) }
-
-        if cancelInstallCheck {
-            return
-        }
+        guard !cancelInstallCheck else { return false }
 
         if useLegacyInstall {
-            await legacyInstallHelper()
-            if !cancelInstallCheck {
-                await checkInstall()
-            }
-            return
+            return await legacyInstallHelper()
         }
 
         let result = installHelperDaemon()
-        if case .success = result {
-            return
-        }
+        if case .success = result { return true }
         result.alertAction()
         NSAlert.alert(with: result.alertContent)
-        if !cancelInstallCheck {
-            await checkInstall()
-        }
+        return false
     }
 
     private func showInstallHelperAlert() -> Bool {

@@ -55,8 +55,10 @@ extension PrivilegedHelperManager {
         return bash
     }
 
-    func runScriptWithRootPermission(script: String) {
+    @discardableResult
+    func runScriptWithRootPermission(script: String) -> Bool {
         let tmpPath = FileManager.default.temporaryDirectory.appendingPathComponent(NSUUID().uuidString).appendingPathExtension("sh")
+        defer { try? FileManager.default.removeItem(at: tmpPath) }
         do {
             try script.write(to: tmpPath, atomically: true, encoding: .utf8)
             let appleScriptStr = "do shell script \"bash \(tmpPath.path) \" with administrator privileges"
@@ -66,18 +68,19 @@ extension PrivilegedHelperManager {
                 Logger.log("apple script failed")
             } else {
                 Logger.log("apple script result: \(String(describing: dict))")
+                return true
             }
         } catch let err {
             Logger.log("legacyInstallHelper create script fail: \(err)")
         }
-        try? FileManager.default.removeItem(at: tmpPath)
+        return false
     }
 
-    func legacyInstallHelper() async {
-        let script = getInstallScript()
-        runScriptWithRootPermission(script: script)
+    func legacyInstallHelper() async -> Bool {
+        guard runScriptWithRootPermission(script: getInstallScript()) else { return false }
         resetHelper(invalidate: true)
         try? await Task.sleep(seconds: 1)
+        return true
     }
 
     func removeInstallHelper() async {
