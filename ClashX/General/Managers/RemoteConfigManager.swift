@@ -7,6 +7,7 @@
 //
 
 import Cocoa
+import Darwin
 
 class RemoteConfigManager {
     var configs: [RemoteConfigModel] = []
@@ -215,25 +216,26 @@ class RemoteConfigManager {
             return NSLocalizedString("Remote Config Format Error", comment: "") + ": " + error
         }
 
-        if let suggestName = download.suggestedFilename, config.isPlaceHolderName {
-            let name = URL(fileURLWithPath: suggestName).deletingPathExtension().lastPathComponent
-            if !shared.configs.contains(where: { $0.name == name }) {
-                config.name = name
-            }
-        }
-        config.isPlaceHolderName = false
-
-        let usesICloud = ICloudManager.shared.useICloudRelay.value
-        let savePath: String?
-        if usesICloud {
-            savePath = await ICloudManager.shared.getUrl()?.appendingPathComponent(Paths.configFileName(for: config.name)).path
-        } else {
-            savePath = Paths.localConfigPath(for: config.name)
-        }
-
-        guard let savePath else { return NSLocalizedString("Download fail", comment: "") }
-
         let configName = config.name
+        let usesICloud = ICloudManager.shared.useICloudRelay.value
+        let directory: URL?
+        if usesICloud {
+            directory = await ICloudManager.shared.getUrl()
+        } else {
+            directory = URL(fileURLWithPath: kConfigFolderPath, isDirectory: true)
+        }
+        guard let directory else { return NSLocalizedString("Download fail", comment: "") }
+
+        let suggestion: String?
+        if config.isPlaceHolderName, configName != ConfigManager.selectConfigName,
+           let filename = download.suggestedFilename {
+            let name = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
+            suggestion = !name.isEmpty && name != "." && name != ".." && name != configName
+                && !shared.configs.contains(where: { $0.name == name }) ? name : nil
+        } else {
+            suggestion = nil
+        }
+
         let suspendedCloudWatch = await MainActor.run {
             guard configName == ConfigManager.selectConfigName,
                   usesICloud == ICloudManager.shared.useICloudRelay.value else { return false }
@@ -247,8 +249,11 @@ class RemoteConfigManager {
 
         let saveError: String?
         do {
-            // Replace only after the new file is written; a failed write must keep the old config.
-            try newConfig.write(to: URL(fileURLWithPath: savePath), atomically: true, encoding: .utf8)
+            let fallback = directory.appendingPathComponent(Paths.configFileName(for: configName))
+            let preferred = suggestion.map { directory.appendingPathComponent(Paths.configFileName(for: $0)) }
+            let usedSuggestion = try saveSubscription(newConfig, fallback: fallback, preferred: preferred)
+            if usedSuggestion, let suggestion { config.name = suggestion }
+            config.isPlaceHolderName = false
             saveError = nil
         } catch {
             saveError = error.localizedDescription
@@ -260,6 +265,30 @@ class RemoteConfigManager {
             await ConfigManager.watchCurrentConfigFile()
         }
         return saveError
+    }
+
+    private static func saveSubscription(_ content: String, fallback: URL, preferred: URL?) throws -> Bool {
+        if let preferred {
+            // A server-provided file name must never replace a local profile.
+            // Publish the file only once fully written, even if another import
+            // claims the suggested name after the model's name check.
+            let staging = preferred.deletingLastPathComponent().appendingPathComponent(".subscription-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try content.write(to: staging, atomically: true, encoding: .utf8)
+            let installed = try staging.withUnsafeFileSystemRepresentation { source in
+                try preferred.withUnsafeFileSystemRepresentation { destination in
+                    guard let source, let destination else { throw POSIXError(.EINVAL) }
+                    if renamex_np(source, destination, UInt32(RENAME_EXCL)) == 0 { return true }
+                    let code = errno
+                    if code == EEXIST || code == ENOTSUP || code == EINVAL { return false }
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                }
+            }
+            if installed { return true }
+        }
+
+        try content.write(to: fallback, atomically: true, encoding: .utf8)
+        return false
     }
 
     static func createCacheConfig(string: String) -> String? {
