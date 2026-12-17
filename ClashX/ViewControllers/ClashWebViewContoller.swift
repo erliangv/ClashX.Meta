@@ -13,15 +13,12 @@ import WebKit
 
 enum WebCacheCleaner {
     @MainActor
-    static func clean() async {
-        HTTPCookieStorage.shared.removeCookies(since: Date.distantPast)
-        Logger.log("[WebCacheCleaner] All cookies deleted")
-		
-        let dataStore = WKWebsiteDataStore.default()
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        let records = await dataStore.dataRecords(ofTypes: types)
-        await dataStore.removeData(ofTypes: types, for: records)
-        Logger.log("[WebCacheCleaner] All records deleted")
+    static func clean(dataStore: WKWebsiteDataStore? = nil) async {
+        // New bundled assets need a fresh HTTP cache. Dashboard preferences live in
+        // website data such as local storage and IndexedDB, which must survive updates.
+        let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        await (dataStore ?? .default()).removeData(ofTypes: cacheTypes, modifiedSince: .distantPast)
+        Logger.log("[WebCacheCleaner] Dashboard HTTP caches deleted")
     }
 }
 
