@@ -83,18 +83,7 @@ final class ApiRequestStream {
 	@MainActor
 	private var isTerminating = false
 
-	private let logRateLimiter = LogRateLimiter {
-		let alert = NSAlert()
-		alert.messageText = NSLocalizedString("Log system crashed.", comment: "")
-		alert.addButton(withTitle: NSLocalizedString("Quit", comment: ""))
-		alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
-		let response = alert.runModal()
-		if response == .alertFirstButtonReturn {
-			Task {
-				await ExitManager.shared.requestQuit(force: true)
-			}
-		}
-	}
+	private let logRateLimiter = LogRateLimiter()
 
 	@MainActor
 	func resetStreamApis() {
