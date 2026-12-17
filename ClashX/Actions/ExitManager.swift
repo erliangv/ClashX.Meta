@@ -6,7 +6,6 @@
 //
 
 import AppKit
-import Atomics
 import Foundation
 import RxSwift
 
@@ -118,27 +117,16 @@ final class ExitManager {
     }
 
     private func stopMetaAndDisableTun(timeout: TimeInterval) async {
-        let cancelled = ManagedAtomic<Bool>(false)
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Task {
-                let deadline = Date().addingTimeInterval(timeout)
-                while Date() < deadline, !cancelled.load(ordering: .relaxed) {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-                if !cancelled.load(ordering: .relaxed) {
-                    cancelled.store(true, ordering: .relaxed)
-                    continuation.resume()
-                }
-            }
-            Task {
-                try? await PrivilegedHelperManager.shared.request(
-                    ProxyConfigHelperMessages.StopMeta())
-                await ProxyManager.shared.disableTunForTermination()
-                if !cancelled.load(ordering: .relaxed) {
-                    cancelled.store(true, ordering: .relaxed)
-                    continuation.resume()
-                }
-            }
+        let finished = await Self.waitForCleanup(timeout: timeout) {
+            // The system DNS restore must be requested even if stopping the
+            // engine stalls past the exit deadline.
+            async let stopCore: Void? = try? PrivilegedHelperManager.shared.request(
+                ProxyConfigHelperMessages.StopMeta())
+            async let restoreDNS: Void = ProxyManager.shared.disableTunForTermination()
+            _ = await (stopCore, restoreDNS)
+        }
+        if !finished {
+            Logger.log("Timed out waiting for core shutdown and TUN cleanup", level: .warning)
         }
     }
 
@@ -173,12 +161,12 @@ final class ExitManager {
     }
 
     private func performProxyCleanup(forceDisable: Bool, timeout: TimeInterval) async -> Bool {
-        await Self.waitForProxyCleanup(timeout: timeout) {
+        await Self.waitForCleanup(timeout: timeout) {
             await ProxyManager.shared.disableAllProxiesForTermination(force: forceDisable)
         }
     }
 
-    private static func waitForProxyCleanup(
+    private static func waitForCleanup(
         timeout: TimeInterval,
         cleanup: @escaping @MainActor () async -> Void
     ) async -> Bool {
