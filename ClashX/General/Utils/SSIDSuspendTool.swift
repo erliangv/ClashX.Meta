@@ -97,17 +97,8 @@ class SSIDSuspendTool: NSObject {
                     }
                 }.disposed(by: disposeBag)
         }
-        ProxyManager.shared
-            .stateDidChange
-            .asObservable()
-            .map { $0.suspend.isSuspended }
-            .distinctUntilChanged()
-            .bind { pause in
-                Task {
-                    await self.handleProxySuspend(pause: pause)
-                }
-            }.disposed(by: disposeBag)
-
+        // State notifications are for observers, not Wi-Fi decisions. Replaying
+        // them here can apply an old suspend value after a newer SSID check.
         await update()
 
         // Permission may already be in a final state (.authorized/.denied) in which
@@ -141,10 +132,6 @@ class SSIDSuspendTool: NSObject {
     func update() async {
         Logger.log("Update suspend state")
         await ProxyManager.shared.setSuspended(await shouldSuspend())
-    }
-
-    func handleProxySuspend(pause: Bool) async {
-        await ProxyManager.shared.setSuspended(pause)
     }
 
     func shouldSuspend() async -> Bool {
