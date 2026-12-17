@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "ClashX Meta cannot contact the installed privileged helper. You can repair it with administrator privileges." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ClashX Meta 无法连接已安装的辅助程序。你可以使用管理员权限修复它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ClashX Meta 無法連線至已安裝的輔助程式。你可以使用管理員權限修復它。"
+          }
+        }
+      }
+    },
+    "The installed privileged helper still cannot be reached. Check the log for details." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然无法连接已安装的辅助程序。请查看日志了解详情。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然無法連線至已安裝的輔助程式。請查看記錄以了解詳情。"
+          }
+        }
+      }
+    },
     "Check TUN DNS settings" : {
       "localizations" : {
         "zh-Hans" : {

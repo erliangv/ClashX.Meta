@@ -78,11 +78,12 @@ final class PrivilegedHelperManager {
     static let machServiceName = "com.metacubex.ClashX.ProxyConfigHelper"
     static let shared = PrivilegedHelperManager()
 
-    enum HelperStatus {
+    enum HelperStatus: Equatable {
         case installed
         case noFound
         case needUpdate
         case invalidBundle
+        case unreachable
     }
 
 	// MARK: Public API
@@ -112,7 +113,7 @@ final class PrivilegedHelperManager {
         case .invalidBundle:
             showInvalidHelperBundle()
             return
-        case .noFound:
+        case .noFound, .unreachable:
             if await openHelperApprovalSettingsIfNeeded() { return }
         case .needUpdate:
             break
@@ -120,12 +121,19 @@ final class PrivilegedHelperManager {
 
         // At most one attempt per check. Never re-enter the install alert
         // after authorization was canceled or the helper stayed unavailable.
-        guard await notifyInstall() else { return }
+        guard await notifyInstall(status: status) else { return }
         switch await getHelperStatus() {
         case .installed:
             isHelperCheckFinishedRelay.accept(true)
         case .invalidBundle:
             showInvalidHelperBundle()
+        case .unreachable:
+            if !(await openHelperApprovalSettingsIfNeeded()) {
+                NSAlert.alert(with: NSLocalizedString(
+                    "The installed privileged helper still cannot be reached. Check the log for details.",
+                    comment: ""
+                ))
+            }
         case .noFound, .needUpdate:
             if !(await openHelperApprovalSettingsIfNeeded()) {
                 NSAlert.alert(with: AsyncHelperError.unavailable.localizedDescription)
@@ -311,55 +319,70 @@ final class PrivilegedHelperManager {
 
     @MainActor
     private func getHelperStatus() async -> HelperStatus {
-        let helperURL = helperBundleURL()
-        guard
-            let helperBundleInfo = CFBundleCopyInfoDictionaryForURL(helperURL as CFURL) as? [String: Any],
-            let helperVersion = helperBundleInfo["CFBundleShortVersionString"] as? String,
-            !helperVersion.isEmpty else {
+        let bundledInfo = CFBundleCopyInfoDictionaryForURL(helperBundleURL() as CFURL) as? [String: Any]
+        let installedURL = helperInstalledURL()
+        let installedFileExists = FileManager.default.fileExists(atPath: installedURL.path)
+        let installedInfo = installedFileExists
+            ? CFBundleCopyInfoDictionaryForURL(installedURL as CFURL) as? [String: Any]
+            : nil
+
+        return await Self.evaluateHelperStatus(
+            bundledInfo: bundledInfo,
+            installedFileExists: installedFileExists,
+            installedInfo: installedInfo
+        ) {
+            // The request owns the timeout. A second timer can report a timeout
+            // after its sleep was cancelled by a successful response.
+            try await request(ProxyConfigHelperMessages.GetVersion(), timeout: requestTimeout)
+        }
+    }
+
+    @MainActor
+    static func evaluateHelperStatus(
+        bundledInfo: [String: Any]?,
+        installedFileExists: Bool,
+        installedInfo: [String: Any]?,
+        probe: () async throws -> String
+    ) async -> HelperStatus {
+        guard let bundledVersion = metadataVersion("CFBundleShortVersionString", in: bundledInfo) else {
             Logger.log("Bundled privileged helper missing or invalid", level: .error)
             return .invalidBundle
         }
-        
-        let helperInstalledURL = helperInstalledURL()
-        
-        if FileManager.default.fileExists(atPath: helperInstalledURL.path) {
-            if let info = CFBundleCopyInfoDictionaryForURL(helperInstalledURL as CFURL) as? [String: Any],
-               let version = info["CFBundleShortVersionString"] as? String,
-               version == helperVersion {
-                Logger.log("helper version CFBundleShortVersionString \(version)", level: .debug)
-            } else {
-                return .needUpdate
-            }
-        } else {
-            return .noFound
-        }
-        
-        let timeout: TimeInterval = 15
-        let time = Date()
-        return await withTaskGroup(of: HelperStatus.self, returning: HelperStatus.self) { group in
-            group.addTask {
-                try? await Task.sleep(seconds: timeout)
-                Logger.log("check helper timeout time: \(timeout)")
-                return .noFound
-            }
+        guard installedFileExists else { return .noFound }
 
-            group.addTask {
-                do {
-                    let installedHelperVersion: String = try await self.request(ProxyConfigHelperMessages.GetVersion())
-                    Logger.log("helper version \(installedHelperVersion) require version \(helperVersion)", level: .debug)
-                    let versionMatch = installedHelperVersion == helperVersion
-                    let interval = Date().timeIntervalSince(time)
-                    Logger.log("check helper using time: \(interval)")
-                    return versionMatch ? .installed : .needUpdate
-                } catch {
-                    return .noFound
-                }
-            }
-
-            let status = await group.next() ?? .noFound
-            group.cancelAll()
-            return status
+        if let installedVersion = metadataVersion("CFBundleShortVersionString", in: installedInfo),
+           installedVersion != bundledVersion {
+            Logger.log("Installed helper version \(installedVersion) differs from bundled version \(bundledVersion)", level: .debug)
+            return .needUpdate
         }
+
+        if let bundledBuild = metadataVersion("CFBundleVersion", in: bundledInfo),
+           let installedBuild = metadataVersion("CFBundleVersion", in: installedInfo),
+           installedBuild != bundledBuild {
+            Logger.log("Installed helper build \(installedBuild) differs from bundled build \(bundledBuild)", level: .debug)
+            return .needUpdate
+        }
+
+        // Unknown on-disk build metadata is not a confirmed mismatch. Older
+        // binaries may still respond correctly to the existing version request.
+        do {
+            let reportedVersion = try await probe()
+            guard !reportedVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                Logger.log("Installed helper returned an empty version", level: .warning)
+                return .unreachable
+            }
+            Logger.log("Helper reports version \(reportedVersion); requires \(bundledVersion)", level: .debug)
+            return reportedVersion == bundledVersion ? .installed : .needUpdate
+        } catch {
+            Logger.log("Could not verify installed helper: \(error.localizedDescription)", level: .warning)
+            return .unreachable
+        }
+    }
+
+    private static func metadataVersion(_ key: String, in info: [String: Any]?) -> String? {
+        guard let value = info?[key] as? String else { return nil }
+        let version = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return version.isEmpty ? nil : version
     }
 
     @MainActor
@@ -400,8 +423,8 @@ extension PrivilegedHelperManager {
 	// MARK: Install Flow
 
     @MainActor
-    private func notifyInstall() async -> Bool {
-        guard showInstallHelperAlert() else { exit(0) }
+    private func notifyInstall(status: HelperStatus) async -> Bool {
+        guard showInstallHelperAlert(status: status) else { exit(0) }
         guard !cancelInstallCheck else { return false }
 
         if useLegacyInstall {
@@ -415,9 +438,16 @@ extension PrivilegedHelperManager {
         return false
     }
 
-    private func showInstallHelperAlert() -> Bool {
+    private func showInstallHelperAlert(status: HelperStatus) -> Bool {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("ClashX needs to install/update a helper tool with administrator privileges, otherwise ClashX won't be able to configure system proxy.", comment: "")
+        if status == .unreachable {
+            alert.messageText = NSLocalizedString(
+                "ClashX Meta cannot contact the installed privileged helper. You can repair it with administrator privileges.",
+                comment: ""
+            )
+        } else {
+            alert.messageText = NSLocalizedString("ClashX needs to install/update a helper tool with administrator privileges, otherwise ClashX won't be able to configure system proxy.", comment: "")
+        }
         alert.alertStyle = .warning
         if useLegacyInstall {
             alert.addButton(withTitle: NSLocalizedString("Legacy Install", comment: ""))
