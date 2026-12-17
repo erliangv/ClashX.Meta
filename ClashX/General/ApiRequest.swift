@@ -475,12 +475,30 @@ extension ApiRequest {
         }
     }
 
+    @MainActor private static var geoUpdateRunning = false
+
+    @MainActor
     static func updateGEO() async -> Bool {
-        Logger.log("UpdateGEO")
-        let response = await req("/configs/geo", method: .POST)
-            .response
-        let success = response.httpResponse?.statusCode == 204
-        Logger.log("Updating GEO Databases...")
+        guard !geoUpdateRunning else { return false }
+        geoUpdateRunning = true
+        defer { geoUpdateRunning = false }
+
+        Logger.log("Updating GEO databases")
+        // This endpoint waits for the core to download and install the databases.
+        let response = await req("/configs/geo", method: .POST, timeout: .minutes(2)).response
+        let code = response.httpResponse?.statusCode
+        let success = response.error == nil && code == 204
+        if success {
+            Logger.log("GEO databases updated")
+        } else {
+            Logger.log("GEO database update failed (status: \(code.map(String.init) ?? "none"))", level: .warning)
+        }
+        UserNotificationCenter.shared.post(
+            title: NSLocalizedString("Update GEO Databases", comment: ""),
+            info: success ? NSLocalizedString("Success", comment: "") : NSLocalizedString("fail", comment: "").capitalized,
+            identifier: "geoDatabaseUpdate",
+            notiOnly: success
+        )
         return success
     }
 
