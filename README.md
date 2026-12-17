@@ -20,6 +20,8 @@ A rule based proxy for Mac based on [Mihomo](https://wiki.metacubex.one/).
 
 ## Install
 
+This fork requires **macOS 13 Ventura or later**. The current builds do not run on macOS 11 Big Sur or macOS 12 Monterey.
+
 You can download from the [Release](https://github.com/MetaCubeX/Clash.Meta/releases) page.
 
 ## Build
