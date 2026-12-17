@@ -229,7 +229,10 @@ final class ProxyManager: NSObject {
         syncSystemProxyState()
 
         if suspendState.isSuspended {
-            _ = await disableSystemProxy(force: true)
+            // SSID suspension applies to ClashX, not another app's proxy.
+            if runtimeState.systemProxyActive {
+                _ = await disableSystemProxy(force: true)
+            }
             _ = await disableTun()
             return
         }
@@ -253,7 +256,7 @@ final class ProxyManager: NSObject {
 
         if userIntent.systemProxyEnabled {
             _ = await enableSystemProxy()
-        } else if runtimeState.systemProxyActive || isAnySystemProxySet() {
+        } else if runtimeState.systemProxyActive {
             _ = await disableSystemProxy(force: true)
         }
     }
@@ -460,8 +463,4 @@ final class ProxyManager: NSObject {
         runtimeTunActive = runtimeState.tunActive
     }
 
-    private func isAnySystemProxySet() -> Bool {
-        let (http, https, socks) = NetworkChangeNotifier.currentSystemProxySetting()
-        return http > 0 || https > 0 || socks > 0
-    }
 }
