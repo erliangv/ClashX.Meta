@@ -397,6 +397,29 @@ actor ClashProcess {
 		}
 	}
 
+    // Drain while the child is running so a full pipe cannot prevent exit.
+    // Keep bounded diagnostics even when a subprocess is unexpectedly verbose.
+    private static func drainOutput(_ pipe: Pipe, keepTail: Bool) -> Data {
+        let reader = pipe.fileHandleForReading
+        let limit = 16 * 1024
+        var result = Data()
+        while true {
+            let chunk = reader.availableData
+            guard !chunk.isEmpty else { return result }
+            if keepTail {
+                if chunk.count >= limit {
+                    result = Data(chunk.suffix(limit))
+                } else {
+                    let overflow = result.count + chunk.count - limit
+                    if overflow > 0 { result.removeFirst(overflow) }
+                    result.append(chunk)
+                }
+            } else if result.count < limit {
+                result.append(contentsOf: chunk.prefix(limit - result.count))
+            }
+        }
+    }
+
 	static func verifyCoreFile(_ path: String) -> (version: String, date: Date?)? {
 		guard chmodX(path) else { return nil }
 
@@ -411,13 +434,11 @@ actor ClashProcess {
 			Logger.log(error.localizedDescription)
 			return nil
 		}
-		proc.waitUntilExit()
-		let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = drainOutput(pipe, keepTail: false)
+        proc.waitUntilExit()
 
-		guard proc.terminationStatus == 0,
-			  let out = String(data: data, encoding: .utf8) else {
-			return nil
-		}
+        guard proc.terminationStatus == 0 else { return nil }
+        let out = String(decoding: data, as: UTF8.self)
 
 		Logger.log("verify core path: \(path)")
 		Logger.log("-v out: \(out)")
@@ -512,22 +533,8 @@ actor ClashProcess {
 			
 			proc.arguments = args
 			try proc.run()
-			// Read while the verifier runs so a full stdout pipe cannot block its exit.
-			// Keep only the tail: Mihomo emits the verdict at the end.
-			let reader = pipe.fileHandleForReading
-			let outputLimit = 16 * 1024
-			var output = Data()
-			while true {
-				let chunk = reader.availableData
-				guard !chunk.isEmpty else { break }
-				if chunk.count >= outputLimit {
-					output = Data(chunk.suffix(outputLimit))
-				} else {
-					let extraBytes = output.count + chunk.count - outputLimit
-					if extraBytes > 0 { output.removeFirst(extraBytes) }
-					output.append(chunk)
-				}
-			}
+            // Mihomo emits the config verdict at the end.
+            let output = drainOutput(pipe, keepTail: true)
 			proc.waitUntilExit()
 			
 			guard proc.terminationStatus == 0 else {
@@ -578,12 +585,12 @@ actor ClashProcess {
 			proc.standardOutput = pipe
 			proc.standardError = pipe
 
-			try proc.run()
-			proc.waitUntilExit()
+            try proc.run()
+            let data = drainOutput(pipe, keepTail: true)
+            proc.waitUntilExit()
 
-			guard proc.terminationStatus == 0 else {
-				let data = pipe.fileHandleForReading.readDataToEndOfFile()
-				let output = String(data: data, encoding: .utf8) ?? ""
+            guard proc.terminationStatus == 0 else {
+                let output = String(decoding: data, as: UTF8.self)
 				return "Decrypt failed, status \(proc.terminationStatus): \(output)"
 			}
 
