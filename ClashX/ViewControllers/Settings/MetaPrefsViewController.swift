@@ -31,10 +31,15 @@ class MetaPrefsViewController: NSViewController {
 	
 	@IBOutlet var tunDNSTextField: NSTextField!
 	@IBAction func tunDNSChanged(_ sender: NSTextField) {
-		let ds = sender.stringValue
-		guard let _ = IPv4Address(ds) else { return }
-		ConfigManager.metaTunDNS = ds
-		updateNeedsRestart()
+        let dns = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard dns.isEmpty || IPv4Address(dns) != nil else { return }
+        // Keep the last custom address for the helper's restore path.
+        if !dns.isEmpty {
+            ConfigManager.metaTunDNS = dns
+        }
+        ConfigManager.keepSystemDNSWithTun = dns.isEmpty
+        sender.stringValue = dns
+        updateNeedsRestart()
 	}
 	
 	// Dashboard
@@ -137,8 +142,8 @@ class MetaPrefsViewController: NSViewController {
 		// Meta Setting
 		hideUnselectableButton.state = .init(rawValue: MenuItemFactory.hideUnselectable)
 		
-		tunDNSTextField.placeholderString = ConfigManager.defaultTunDNS
-		tunDNSTextField.stringValue = ConfigManager.metaTunDNS
+        tunDNSTextField.placeholderString = NSLocalizedString("Use system DNS", comment: "")
+        tunDNSTextField.stringValue = ConfigManager.keepSystemDNSWithTun ? "" : ConfigManager.metaTunDNS
 		tunDNSTextField.delegate = self
 		
 		// Dashboard
@@ -210,7 +215,8 @@ class MetaPrefsViewController: NSViewController {
 	
 	func takePrefsSnapshot() -> [String] {
 		[
-			ConfigManager.metaTunDNS,
+            ConfigManager.metaTunDNS,
+            String(ConfigManager.keepSystemDNSWithTun),
             ConfigManager.webDashboard.rawValue,
 			"\(ConfigManager.useAlphaCore)"
 		]
@@ -224,6 +230,7 @@ class MetaPrefsViewController: NSViewController {
 
 extension MetaPrefsViewController: NSTextFieldDelegate {
 	func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
-		IPv4Address(fieldEditor.string) != nil
+        let dns = fieldEditor.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return dns.isEmpty || IPv4Address(dns) != nil
 	}
 }

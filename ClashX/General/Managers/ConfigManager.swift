@@ -125,6 +125,11 @@ class ConfigManager {
 		}
 	}
 
+    static var keepSystemDNSWithTun: Bool {
+        get { UserDefaults.standard.bool(forKey: "keepSystemDNSWithTun") }
+        set { UserDefaults.standard.set(newValue, forKey: "keepSystemDNSWithTun") }
+    }
+
     private let showNetSpeedIndicatorRelay = BehaviorRelay<Bool>(value: UserDefaults.standard.bool(forKey: "showNetSpeedIndicator"))
     var showNetSpeedIndicator: Bool {
         get {

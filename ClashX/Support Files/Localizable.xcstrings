@@ -94,6 +94,22 @@
         }
       }
     },
+    "Use system DNS" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用系统 DNS"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用系統 DNS"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {

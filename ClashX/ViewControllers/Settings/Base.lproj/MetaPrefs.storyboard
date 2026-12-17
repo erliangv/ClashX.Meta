@@ -67,7 +67,7 @@
                                                                 <constraints>
                                                                     <constraint firstAttribute="width" constant="180" id="ijg-Ja-v3G"/>
                                                                 </constraints>
-                                                                <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" borderStyle="bezel" placeholderString="0.0.0.0" drawsBackground="YES" id="LKc-Yk-wGS">
+                                                                <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" borderStyle="bezel" placeholderString="Use system DNS" drawsBackground="YES" id="LKc-Yk-wGS">
                                                                     <font key="font" metaFont="system"/>
                                                                     <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
@@ -81,7 +81,7 @@
                                                         <gridCell row="PIc-Wv-hxH" column="UPL-cT-NLz" id="D61-lb-gFK">
                                                             <textField key="contentView" focusRingType="none" horizontalHuggingPriority="251" verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="uyA-iw-5fY">
                                                                 <rect key="frame" x="75" y="0.0" width="166" height="14"/>
-                                                                <textFieldCell key="cell" lineBreakMode="clipping" title="Use local DNS (recommended)" id="4Zp-vS-Add">
+                                                                <textFieldCell key="cell" lineBreakMode="clipping" title="Leave blank to keep system DNS" id="4Zp-vS-Add">
                                                                     <font key="font" metaFont="smallSystem"/>
                                                                     <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
                                                                     <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>

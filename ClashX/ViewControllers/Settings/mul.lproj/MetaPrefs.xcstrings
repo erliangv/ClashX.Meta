@@ -2,25 +2,25 @@
   "sourceLanguage" : "en",
   "strings" : {
     "4Zp-vS-Add.title" : {
-      "comment" : "Class = \"NSTextFieldCell\"; title = \"Use local DNS (recommended)\"; ObjectID = \"4Zp-vS-Add\";",
+      "comment" : "Class = \"NSTextFieldCell\"; title = \"Leave blank to keep system DNS\"; ObjectID = \"4Zp-vS-Add\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Use local DNS (recommended)"
+            "value" : "Leave blank to keep system DNS"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "推荐使用本地 DNS"
+            "value" : "留空保留系统 DNS"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "建議使用本地 DNS"
+            "value" : "留空保留系統 DNS"
           }
         }
       }

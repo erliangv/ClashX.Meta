@@ -404,12 +404,15 @@ final class ProxyManager: NSObject {
         // Do not change DNS for a TUN that the kernel refused to enable.
         // On disable, still try to restore DNS even when the kernel is gone.
         guard !enabled || kernelAccepted else { return false }
+        // This helper message only controls the system DNS override.
+        // Keeping system DNS does not switch off TUN in Mihomo.
+        let replaceSystemDNS = enabled && !ConfigManager.keepSystemDNSWithTun
         do {
             try await PrivilegedHelperManager.shared.request(
-                ProxyConfigHelperMessages.UpdateTun(state: enabled, dns: ConfigManager.metaTunDNS))
-            Logger.log("UpdateTun(\(enabled)) done")
+                ProxyConfigHelperMessages.UpdateTun(state: replaceSystemDNS, dns: ConfigManager.metaTunDNS))
+            Logger.log("UpdateTun DNS override: \(replaceSystemDNS)")
         } catch {
-            Logger.log("UpdateTun(\(enabled)) failed: \(error.localizedDescription)", level: .warning)
+            Logger.log("UpdateTun DNS override failed: \(error.localizedDescription)", level: .warning)
         }
         // The runtime flag describes the kernel, not whether XPC answered.
         guard generation == tunApplyGeneration, kernelAccepted else { return false }
