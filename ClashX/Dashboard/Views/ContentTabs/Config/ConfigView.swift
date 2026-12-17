@@ -25,6 +25,7 @@ struct ConfigView: View {
 	
 	@State private var hasLoadedConfig = false
 	@State private var isApplyingConfig = false
+	@State private var isSwitchingMode = false
 	
 	private let toggleStyle = SwitchToggleStyle()
 	
@@ -93,7 +94,16 @@ struct ConfigView: View {
 	
 	
 	var modeView: some View {
-		Picker("", selection: $mode) {
+		Picker("", selection: Binding(get: { mode }, set: { requestedMode in
+            guard hasLoadedConfig, !isApplyingConfig, !isSwitchingMode, requestedMode != mode else { return }
+            isSwitchingMode = true
+            Task { @MainActor in
+                defer { isSwitchingMode = false }
+                if await AppDelegate.shared.switchProxyMode(mode: requestedMode) {
+                    mode = requestedMode
+                }
+            }
+        })) {
 			ForEach([
 				ClashProxyMode.direct,
 				.rule,
@@ -102,12 +112,7 @@ struct ConfigView: View {
 				Text($0.name).tag($0)
 			}
 		}
-		.onChange(of: mode) { newValue in
-			guard hasLoadedConfig, !isApplyingConfig else { return }
-			Task {
-				_ = await ApiRequest.updateOutBoundMode(mode: newValue)
-			}
-		}
+		.disabled(isSwitchingMode)
 		.padding()
 		.controlSize(.large)
 		.labelsHidden()

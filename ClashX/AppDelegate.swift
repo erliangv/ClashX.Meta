@@ -16,6 +16,7 @@ import Yams
 @main
 class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem!
+    @MainActor private var isSwitchingProxyMode = false
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -514,13 +515,20 @@ extension AppDelegate {
     }
 
     @MainActor
-    func switchProxyMode(mode: ClashProxyMode) async {
-        let config = ConfigManager.shared.currentConfig?.copy()
-        config?.mode = mode
-		_ = await ApiRequest.updateOutBoundMode(mode: mode)
-		ConfigManager.shared.currentConfig = config
-		ConfigOverride.shared.mode = mode
-		await MenuItemFactory.recreateProxyMenuItems()
+    @discardableResult
+    func switchProxyMode(mode: ClashProxyMode) async -> Bool {
+        guard !isSwitchingProxyMode else { return false }
+        isSwitchingProxyMode = true
+        defer { isSwitchingProxyMode = false }
+
+        guard await ApiRequest.updateOutBoundMode(mode: mode) else { return false }
+        ConfigOverride.shared.mode = mode
+        if let config = ConfigManager.shared.currentConfig?.copy() {
+            config.mode = mode
+            ConfigManager.shared.currentConfig = config
+        }
+        await MenuItemFactory.recreateProxyMenuItems()
+        return true
     }
 
     @IBAction func actionShowNetSpeedIndicator(_ sender: NSMenuItem) {
