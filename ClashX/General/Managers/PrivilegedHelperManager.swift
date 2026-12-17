@@ -37,12 +37,30 @@ final class PrivilegedHelperManager {
     private final class ContinuationCompletion: @unchecked Sendable {
         private let lock = NSLock()
         private var didComplete = false
+        private var timeoutTask: Task<Void, Never>?
+
+        func registerTimeout(_ task: Task<Void, Never>) {
+            lock.lock()
+            if didComplete {
+                lock.unlock()
+                task.cancel()
+            } else {
+                timeoutTask = task
+                lock.unlock()
+            }
+        }
 
         func tryComplete() -> Bool {
             lock.lock()
-            defer { lock.unlock() }
-            guard !didComplete else { return false }
+            guard !didComplete else {
+                lock.unlock()
+                return false
+            }
             didComplete = true
+            let timeout = timeoutTask
+            timeoutTask = nil
+            lock.unlock()
+            timeout?.cancel()
             return true
         }
     }
@@ -52,6 +70,7 @@ final class PrivilegedHelperManager {
     private var cancelInstallCheck = false
     @MainActor private var installCheckRunning = false
     private let useLegacyInstall = true
+    private let connectionLock = NSLock()
     private var connection: NSXPCConnection?
     private var _helper: ProxyConfigRemoteProcessProtocol?
     private let requestTimeout: TimeInterval = 15
@@ -155,36 +174,47 @@ final class PrivilegedHelperManager {
         return connection
     }
 
-    func resetHelper(invalidate: Bool) {
-        if invalidate {
-            connection?.invalidationHandler = nil
-            connection?.interruptionHandler = nil
-            connection?.invalidate()
+    func resetHelper(invalidate: Bool, matching expected: NSXPCConnection? = nil) {
+        connectionLock.lock()
+        if let expected, connection !== expected {
+            connectionLock.unlock()
+            return
         }
-
+        let previous = connection
         connection = nil
         _helper = nil
+        connectionLock.unlock()
+
+        if invalidate {
+            previous?.invalidationHandler = nil
+            previous?.interruptionHandler = nil
+            previous?.invalidate()
+        }
     }
 
-    private func helperProxy() throws -> ProxyConfigRemoteProcessProtocol {
-        if let helper = _helper {
-            return helper
+    private func helperProxy() throws -> (proxy: ProxyConfigRemoteProcessProtocol, connection: NSXPCConnection) {
+        connectionLock.lock()
+        defer { connectionLock.unlock() }
+        if let helper = _helper, let connection {
+            return (helper, connection)
         }
 
         let connection = configuredConnection()
-        connection.invalidationHandler = { [weak self] in
+        connection.invalidationHandler = { [weak self, weak connection] in
             Logger.log("XPC Connection Invalidated")
-            self?.resetHelper(invalidate: false)
+            guard let connection else { return }
+            self?.resetHelper(invalidate: false, matching: connection)
         }
-        connection.interruptionHandler = { [weak self] in
+        connection.interruptionHandler = { [weak self, weak connection] in
             Logger.log("XPC Connection Interrupted")
-            self?.resetHelper(invalidate: false)
+            guard let connection else { return }
+            self?.resetHelper(invalidate: true, matching: connection)
         }
-        connection.resume()
 
-        guard let helper = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
+        guard let helper = connection.remoteObjectProxyWithErrorHandler({ [weak self, weak connection] error in
             Logger.log("Helper connection was closed with error: \(error)")
-            self?.resetHelper(invalidate: true)
+            guard let connection else { return }
+            self?.resetHelper(invalidate: true, matching: connection)
         }) as? ProxyConfigRemoteProcessProtocol else {
             connection.invalidationHandler = nil
             connection.interruptionHandler = nil
@@ -194,11 +224,12 @@ final class PrivilegedHelperManager {
 
         self.connection = connection
         self._helper = helper
-        return helper
+        connection.resume()
+        return (helper, connection)
     }
 
     private func performAsyncRequest<Message: ProxyConfigHelperXPCMessage>(_ message: Message) async throws -> Message.Response {
-        let helper = try helperProxy()
+        let (helper, connection) = try helperProxy()
 
         let requestData: Data
         do {
@@ -209,11 +240,12 @@ final class PrivilegedHelperManager {
 
         return try await withCheckedThrowingContinuation { continuation in
             let completion = ContinuationCompletion()
-            var timeoutTask: Task<Void, Never>?
 
-            let finish: (Result<Message.Response, Error>) -> Void = { result in
+            func finish(_ result: Result<Message.Response, Error>, resetConnection: Bool = false) {
                 guard completion.tryComplete() else { return }
-                timeoutTask?.cancel()
+                if resetConnection {
+                    self.resetHelper(invalidate: true, matching: connection)
+                }
                 switch result {
                 case let .success(response):
                     continuation.resume(returning: response)
@@ -224,14 +256,12 @@ final class PrivilegedHelperManager {
 
             helper.sendRequest(requestData) { responseData, errorMessage in
                 if let errorMessage {
-                    self.resetHelper(invalidate: true)
-                    finish(.failure(AsyncHelperError.remote(errorMessage as String)))
+                    finish(.failure(AsyncHelperError.remote(errorMessage as String)), resetConnection: true)
                     return
                 }
 
                 guard let responseData else {
-                    self.resetHelper(invalidate: true)
-                    finish(.failure(AsyncHelperError.unavailable))
+                    finish(.failure(AsyncHelperError.unavailable), resetConnection: true)
                     return
                 }
 
@@ -243,16 +273,16 @@ final class PrivilegedHelperManager {
                 }
             }
 
-            timeoutTask = Task { [requestTimeout] in
+            let timeoutTask = Task { [requestTimeout] in
                 do {
                     try await Task.sleep(seconds: requestTimeout)
                 } catch {
                     return
                 }
 
-                self.resetHelper(invalidate: true)
-                finish(.failure(AsyncHelperError.timedOut))
+                finish(.failure(AsyncHelperError.timedOut), resetConnection: true)
             }
+            completion.registerTimeout(timeoutTask)
         }
     }
 
