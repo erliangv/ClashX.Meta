@@ -36,11 +36,39 @@ struct FileEventFlags: OptionSet, Sendable {
 /// Lock-free implementation, state managed by closures
 final class FileWatcher {
 
-    /// Create an AsyncStream for file events
+    /// Observe the file at this path, not just its original inode.
     static func events(for path: String) -> AsyncStream<FileEvent> {
         AsyncStream { continuation in
+            let watcher = Task {
+                while !Task.isCancelled {
+                    var replaced = false
+                    for await event in inodeEvents(for: path) {
+                        guard !Task.isCancelled else { break }
+                        let removed = event.flags.contains(.itemRemoved)
+                        replaced = removed || event.flags.contains(.itemRenamed)
+                        if removed, FileManager.default.fileExists(atPath: path) {
+                            // Atomic replacement often reports deletion of
+                            // the old inode rather than a rename on macOS.
+                            continuation.yield(FileEvent(path: path, flags: event.flags.union(.itemRenamed)))
+                        } else {
+                            continuation.yield(event)
+                        }
+                    }
+                    guard replaced else { break }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { @Sendable _ in watcher.cancel() }
+        }
+    }
+
+    private static func inodeEvents(for path: String) -> AsyncStream<FileEvent> {
+        AsyncStream { continuation in
             let fd = open(path, O_EVTONLY)
-            guard fd >= 0 else { return }
+            guard fd >= 0 else {
+                continuation.finish()
+                return
+            }
 
             let queue = DispatchQueue(label: "com.clashx.filewatcher", qos: .utility)
             let source = DispatchSource.makeFileSystemObjectSource(
@@ -63,17 +91,19 @@ final class FileWatcher {
                 }
                 let event = FileEvent(path: path, flags: eventFlags)
                 continuation.yield(event)
+                if flags.contains(.delete) || flags.contains(.rename) {
+                    continuation.finish()
+                }
             }
 
             source.setCancelHandler {
                 close(fd)
             }
 
-            source.resume()
-
             continuation.onTermination = { @Sendable _ in
                 source.cancel()
             }
+            source.resume()
         }
     }
 }
