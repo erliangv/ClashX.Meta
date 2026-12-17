@@ -511,7 +511,21 @@ extension ApiRequest {
         return success
     }
 
-    static func updateTun(enable: Bool) async -> Bool {
+    enum TunUpdateResult: Equatable {
+        case confirmed
+        case requestFailed
+        case unconfirmed
+        case mismatch(actual: Bool)
+    }
+
+    private struct TunStatus: Decodable {
+        struct Tun: Decodable {
+            let enable: Bool
+        }
+        let tun: Tun
+    }
+
+    static func updateTun(enable: Bool) async -> TunUpdateResult {
         Logger.log("update tun:\(enable)", level: .debug)
         do {
             _ = try await req(
@@ -522,10 +536,24 @@ extension ApiRequest {
             )
             .validate()
             .responseData
-            return true
         } catch {
-            Logger.log("update tun failed: \(error.localizedDescription)", level: .error)
-            return false
+            Logger.log("TUN update request failed: \(error.localizedDescription)", level: .warning)
+            return .requestFailed
+        }
+
+        // Mihomo can return 204 even if creating the TUN interface failed.
+        do {
+            let config = try await req("/configs", timeout: .seconds(5))
+                .validate()
+                .responseDecodable(TunStatus.self)
+            guard config.tun.enable == enable else {
+                Logger.log("TUN state mismatch: requested \(enable), observed \(config.tun.enable)", level: .warning)
+                return .mismatch(actual: config.tun.enable)
+            }
+            return .confirmed
+        } catch {
+            Logger.log("TUN status could not be verified: \(error.localizedDescription)", level: .warning)
+            return .unconfirmed
         }
     }
 

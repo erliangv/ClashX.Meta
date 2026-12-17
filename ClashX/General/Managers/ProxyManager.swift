@@ -207,13 +207,13 @@ final class ProxyManager: NSObject {
                 notifyStateChanged()
                 return
             }
-            let success = await enableTun()
+            let success = await enableTun(reportFailure: true)
             guard success else {
                 notifyStateChanged()
                 return
             }
         } else {
-            _ = await disableTun()
+            _ = await disableTun(reportFailure: true)
         }
         var newIntent = userIntent
         newIntent.tunEnabled = enabled
@@ -404,31 +404,37 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableTun() async -> Bool {
+    private func enableTun(reportFailure: Bool = false) async -> Bool {
         if await SSIDSuspendTool.shared.shouldSuspend() {
             Logger.log("not enableTun due to ssid in disabled list", level: .info)
             return false
         }
-        return await applyTunOnKernel(enabled: true)
+        return await applyTunOnKernel(enabled: true, reportFailure: reportFailure)
     }
 
     @discardableResult
-    private func disableTun() async -> Bool {
-        await applyTunOnKernel(enabled: false)
+    private func disableTun(reportFailure: Bool = false) async -> Bool {
+        await applyTunOnKernel(enabled: false, reportFailure: reportFailure)
     }
 
     /// Single point that drives every TUN state change.
     @discardableResult
-    private func applyTunOnKernel(enabled: Bool) async -> Bool {
+    private func applyTunOnKernel(enabled: Bool, reportFailure: Bool) async -> Bool {
         if enabled && ExitManager.shared.quitState != .idle { return false }
         tunApplyGeneration += 1
         let generation = tunApplyGeneration
         Logger.log("applyTunOnKernel enabled=\(enabled) generation=\(generation)")
-        let kernelAccepted = await ApiRequest.updateTun(enable: enabled)
-        guard generation == tunApplyGeneration else { return false }
-        // Do not change DNS for a TUN that the kernel refused to enable.
+        let result = await ApiRequest.updateTun(enable: enabled)
+        guard generation == tunApplyGeneration, !enabled || ExitManager.shared.quitState == .idle else { return false }
+        if case .mismatch(let actual) = result {
+            runtimeState.tunActive = actual
+        }
+        if reportFailure {
+            reportTunFailure(result, enabling: enabled)
+        }
+        // Never override DNS unless the kernel confirms TUN is enabled.
         // On disable, still try to restore DNS even when the kernel is gone.
-        guard !enabled || kernelAccepted else { return false }
+        guard !enabled || result == .confirmed else { return false }
         // This helper message only controls the system DNS override.
         // Keeping system DNS does not switch off TUN in Mihomo.
         let replaceSystemDNS = enabled && !ConfigManager.keepSystemDNSWithTun
@@ -440,9 +446,31 @@ final class ProxyManager: NSObject {
             Logger.log("UpdateTun DNS override failed: \(error.localizedDescription)", level: .warning)
         }
         // The runtime flag describes the kernel, not whether XPC answered.
-        guard generation == tunApplyGeneration, kernelAccepted else { return false }
+        guard generation == tunApplyGeneration, result == .confirmed else { return false }
         runtimeState.tunActive = enabled
         return true
+    }
+
+    private func reportTunFailure(_ result: ApiRequest.TunUpdateResult, enabling: Bool) {
+        let message: String
+        switch result {
+        case .confirmed:
+            return
+        case .requestFailed:
+            message = NSLocalizedString("Could not send the TUN change to Mihomo. Check that the core is running.", comment: "")
+        case .unconfirmed:
+            message = NSLocalizedString("Mihomo accepted the request, but the TUN state could not be verified.", comment: "")
+        case .mismatch:
+            message = enabling
+                ? NSLocalizedString("Mihomo did not start the TUN interface. Check the core log for details.", comment: "")
+                : NSLocalizedString("Mihomo still reports TUN enabled. Check the core log for details.", comment: "")
+        }
+        UserNotificationCenter.shared.post(
+            title: NSLocalizedString("TUN state could not be changed", comment: ""),
+            info: message,
+            identifier: "tunStateVerification",
+            notiOnly: false
+        )
     }
 
     func disableTunForTermination() async {

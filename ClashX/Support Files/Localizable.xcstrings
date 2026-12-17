@@ -1046,6 +1046,22 @@
         }
       }
     },
+    "Could not send the TUN change to Mihomo. Check that the core is running." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法向 Mihomo 发送 TUN 设置。请检查内核是否正在运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法向 Mihomo 傳送 TUN 設定。請檢查核心是否正在執行。"
+          }
+        }
+      }
+    },
     "Create age config file failed" : {
       "localizations" : {
         "en" : {
@@ -2060,6 +2076,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mihomo"
+          }
+        }
+      }
+    },
+    "Mihomo accepted the request, but the TUN state could not be verified." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 已接收请求，但无法确认 TUN 状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 已接收請求，但無法確認 TUN 狀態。"
+          }
+        }
+      }
+    },
+    "Mihomo did not start the TUN interface. Check the core log for details." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未能启动 TUN 接口。请查看内核日志。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未能啟動 TUN 介面。請查看核心日誌。"
+          }
+        }
+      }
+    },
+    "Mihomo still reports TUN enabled. Check the core log for details." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 仍报告 TUN 已启用。请查看内核日志。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 仍回報 TUN 已啟用。請查看核心日誌。"
           }
         }
       }
@@ -3099,6 +3163,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統代理已更改"
+          }
+        }
+      }
+    },
+    "TUN state could not be changed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改 TUN 状态"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法變更 TUN 狀態"
           }
         }
       }
