@@ -16,6 +16,7 @@ final class PrivilegedHelperManager {
 
     enum AsyncHelperError: LocalizedError {
         case unavailable
+        case transport(Error)
         case remote(String)
         case codec(Error)
         case timedOut
@@ -24,6 +25,8 @@ final class PrivilegedHelperManager {
             switch self {
             case .unavailable:
                 return "The privileged helper is unavailable."
+            case let .transport(error):
+                return error.localizedDescription
             case let .remote(message):
                 return message
             case let .codec(error):
@@ -34,34 +37,74 @@ final class PrivilegedHelperManager {
         }
     }
 
-    private final class ContinuationCompletion: @unchecked Sendable {
+    private final class RequestCompletion<Response>: @unchecked Sendable {
         private let lock = NSLock()
-        private var didComplete = false
+        private var result: Result<Response, Error>?
+        private var continuation: CheckedContinuation<Response, Error>?
         private var timeoutTask: Task<Void, Never>?
 
-        func registerTimeout(_ task: Task<Void, Never>) {
+        // Cancellation can win before the continuation is installed.
+        func register(_ continuation: CheckedContinuation<Response, Error>) -> Bool {
             lock.lock()
-            if didComplete {
+            if let result {
                 lock.unlock()
-                task.cancel()
-            } else {
-                timeoutTask = task
-                lock.unlock()
-            }
-        }
-
-        func tryComplete() -> Bool {
-            lock.lock()
-            guard !didComplete else {
-                lock.unlock()
+                continuation.resume(with: result)
                 return false
             }
-            didComplete = true
+            self.continuation = continuation
+            lock.unlock()
+            return true
+        }
+
+        func registerTimeout(_ task: Task<Void, Never>) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard result == nil else {
+                task.cancel()
+                return false
+            }
+            timeoutTask = task
+            return true
+        }
+
+        func finish(_ result: Result<Response, Error>) {
+            lock.lock()
+            guard self.result == nil else {
+                lock.unlock()
+                return
+            }
+            self.result = result
+            let continuation = self.continuation
+            self.continuation = nil
             let timeout = timeoutTask
             timeoutTask = nil
             lock.unlock()
             timeout?.cancel()
-            return true
+            continuation?.resume(with: result)
+        }
+    }
+
+    private static func awaitReply<Response>(
+        timeout: TimeInterval,
+        send: (@escaping (Result<Response, Error>) -> Void) -> Void
+    ) async throws -> Response {
+        let completion = RequestCompletion<Response>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard completion.register(continuation) else { return }
+                let timeoutTask = Task {
+                    do {
+                        try await Task.sleep(seconds: timeout)
+                    } catch {
+                        return
+                    }
+                    completion.finish(.failure(AsyncHelperError.timedOut))
+                }
+                guard completion.registerTimeout(timeoutTask) else { return }
+                send(completion.finish)
+            }
+        } onCancel: {
+            completion.finish(.failure(CancellationError()))
         }
     }
 
@@ -72,7 +115,6 @@ final class PrivilegedHelperManager {
     private let useLegacyInstall = true
     private let connectionLock = NSLock()
     private var connection: NSXPCConnection?
-    private var _helper: ProxyConfigRemoteProcessProtocol?
     private let requestTimeout: TimeInterval = 15
 
     static let machServiceName = "com.metacubex.ClashX.ProxyConfigHelper"
@@ -211,7 +253,6 @@ final class PrivilegedHelperManager {
         }
         let previous = connection
         connection = nil
-        _helper = nil
         connectionLock.unlock()
 
         if invalidate {
@@ -221,12 +262,10 @@ final class PrivilegedHelperManager {
         }
     }
 
-    private func helperProxy() throws -> (proxy: ProxyConfigRemoteProcessProtocol, connection: NSXPCConnection) {
+    private func helperConnection() -> NSXPCConnection {
         connectionLock.lock()
         defer { connectionLock.unlock() }
-        if let helper = _helper, let connection {
-            return (helper, connection)
-        }
+        if let connection { return connection }
 
         let connection = configuredConnection()
         connection.invalidationHandler = { [weak self, weak connection] in
@@ -240,26 +279,13 @@ final class PrivilegedHelperManager {
             self?.resetHelper(invalidate: true, matching: connection)
         }
 
-        guard let helper = connection.remoteObjectProxyWithErrorHandler({ [weak self, weak connection] error in
-            Logger.log("Helper connection was closed with error: \(error)")
-            guard let connection else { return }
-            self?.resetHelper(invalidate: true, matching: connection)
-        }) as? ProxyConfigRemoteProcessProtocol else {
-            connection.invalidationHandler = nil
-            connection.interruptionHandler = nil
-            connection.invalidate()
-            throw AsyncHelperError.unavailable
-        }
-
         self.connection = connection
-        self._helper = helper
         connection.resume()
-        return (helper, connection)
+        return connection
     }
 
     private func performAsyncRequest<Message: ProxyConfigHelperXPCMessage>(_ message: Message, timeout: TimeInterval? = nil) async throws -> Message.Response {
-        let (helper, connection) = try helperProxy()
-
+        try Task.checkCancellation()
         let requestData: Data
         do {
             requestData = try ProxyConfigHelperXPCCodec.encodeRequest(message)
@@ -267,51 +293,35 @@ final class PrivilegedHelperManager {
             throw AsyncHelperError.codec(error)
         }
 
-        return try await withCheckedThrowingContinuation { continuation in
-            let completion = ContinuationCompletion()
-
-            func finish(_ result: Result<Message.Response, Error>, resetConnection: Bool = false) {
-                guard completion.tryComplete() else { return }
-                if resetConnection {
-                    self.resetHelper(invalidate: true, matching: connection)
-                }
-                switch result {
-                case let .success(response):
-                    continuation.resume(returning: response)
-                case let .failure(error):
-                    continuation.resume(throwing: error)
-                }
+        return try await Self.awaitReply(timeout: timeout ?? requestTimeout) { finish in
+            let connection = helperConnection()
+            // Use a fresh proxy for this invocation. Transport errors complete
+            // only this request; connection interruption/invalidation manages
+            // the shared connection independently.
+            guard let helper = connection.remoteObjectProxyWithErrorHandler({ error in
+                finish(.failure(AsyncHelperError.transport(error)))
+            }) as? ProxyConfigRemoteProcessProtocol else {
+                finish(.failure(AsyncHelperError.unavailable))
+                return
             }
 
             helper.sendRequest(requestData) { responseData, errorMessage in
                 if let errorMessage {
-                    finish(.failure(AsyncHelperError.remote(errorMessage as String)), resetConnection: true)
+                    finish(.failure(AsyncHelperError.remote(errorMessage as String)))
                     return
                 }
 
                 guard let responseData else {
-                    finish(.failure(AsyncHelperError.unavailable), resetConnection: true)
+                    finish(.failure(AsyncHelperError.unavailable))
                     return
                 }
 
                 do {
-                    let response = try ProxyConfigHelperXPCCodec.decodeResponse(responseData, as: Message.self)
-                    finish(.success(response))
+                    finish(.success(try ProxyConfigHelperXPCCodec.decodeResponse(responseData, as: Message.self)))
                 } catch {
                     finish(.failure(AsyncHelperError.codec(error)))
                 }
             }
-
-            let timeoutTask = Task { [requestTimeout = timeout ?? requestTimeout] in
-                do {
-                    try await Task.sleep(seconds: requestTimeout)
-                } catch {
-                    return
-                }
-
-                finish(.failure(AsyncHelperError.timedOut), resetConnection: true)
-            }
-            completion.registerTimeout(timeoutTask)
         }
     }
 
