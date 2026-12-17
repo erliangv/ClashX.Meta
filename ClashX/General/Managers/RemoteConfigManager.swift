@@ -153,7 +153,11 @@ class RemoteConfigManager {
         }
         
         do {
-            let urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
+            var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringCacheData)
+            if let userAgent = config.userAgent?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !userAgent.isEmpty, userAgent.rangeOfCharacter(from: .newlines) == nil {
+                urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            }
             let (data, response) = try await URLSession.shared.data(for: urlRequest)
             return (String(data: data, encoding: .utf8), response.suggestedFilename)
         } catch {
