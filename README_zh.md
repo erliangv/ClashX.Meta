@@ -69,18 +69,21 @@
 
 - 菜单 -> Config -> Setting -> Bypass proxy settings for these Hosts & Domains
 
-### URL Schemes（可能不可用）
+### URL Schemes
+
+如果同时安装了其他 Clash 客户端，请用 `clashmeta://` 指定 ClashX Meta。
+旧的 `clash://` 和 `clashx://` 仍然支持，但 macOS 可能把它们交给其他应用。
 
 - 使用 URL Scheme 导入远程配置
 
   ```
-  clash://install-config?url=http%3A%2F%2Fexample.com&name=example
+  clashmeta://install-config?url=http%3A%2F%2Fexample.com&name=example
   ```
 
 - 使用 URL Scheme 重新加载当前配置
 
   ```
-  clash://update-config
+  clashmeta://update-config
   ```
 
 ## FAQ

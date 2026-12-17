@@ -844,9 +844,9 @@ extension AppDelegate {
         }
 
         guard let components = URLComponents(string: url),
-              let scheme = components.scheme,
-              scheme.hasPrefix("clash"),
-              let host = components.host
+              let scheme = components.scheme?.lowercased(),
+              ["clashmeta", "clashx", "clash"].contains(scheme),
+              let host = components.host?.lowercased()
         else { return }
 
         if host == "install-config" {

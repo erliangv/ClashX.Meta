@@ -73,18 +73,21 @@ Place your icon file in `~/.config/clash.meta/menuImage.png` then restart ClashX
 
 - Change by menu -> Config -> Setting -> Bypass proxy settings for these Hosts & Domains
 
-### URL Schemes (May not work)
+### URL Schemes
+
+Use `clashmeta://` to target ClashX Meta when other Clash clients are installed.
+The legacy `clash://` and `clashx://` schemes remain supported, but macOS may route them to another app.
 
 - Use URL scheme to import remote config.
 
   ```
-  clash://install-config?url=http%3A%2F%2Fexample.com&name=example
+  clashmeta://install-config?url=http%3A%2F%2Fexample.com&name=example
   ```
 
 - Use URL scheme to reload current config.
 
   ```
-  clash://update-config
+  clashmeta://update-config
   ```
 
 ## FAQ
