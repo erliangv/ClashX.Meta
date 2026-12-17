@@ -62,11 +62,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         Logger.log("applicationWillFinishLaunching")
 
-        #if DEBUG
-            updaterController?.updater.automaticallyChecksForUpdates = false
-            Logger.log("Sparkle auto checks disabled", level: .debug)
-        #endif
-
         signal(SIGPIPE, SIG_IGN)
         // crash recorder
         Task { await failLaunchProtect() }
@@ -636,9 +631,9 @@ extension AppDelegate {
         }
     }
 
-    @IBAction func actionAutoUpdateRemoteConfig(_ sender: Any) {
-        RemoteConfigManager.autoUpdateEnable = !RemoteConfigManager.autoUpdateEnable
-        remoteConfigAutoupdateMenuItem.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
+    @IBAction func actionAutoUpdateRemoteConfig(_ sender: NSMenuItem) {
+        RemoteConfigManager.autoUpdateEnable.toggle()
+        sender.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
     }
 
     @IBAction func actionUpdateRemoteConfig(_ sender: Any) {
@@ -750,6 +745,63 @@ extension AppDelegate {
         if #available(macOS 11, *) {
             return statusMenu.items.contains { $0.state == .on }
         } else {
+            return true
+        }
+    }
+}
+
+// MARK: App updates
+
+extension AppDelegate: NSMenuItemValidation {
+    // Sparkle uses the argument domain for temporary testing overrides. A setting
+    // overridden for this process should not look like a writable menu option.
+    private var updateChecksAreOverridden: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.volatileDomain(forName: UserDefaults.argumentDomain)["SUEnableAutomaticChecks"] != nil ||
+            defaults.objectIsForced(forKey: "SUEnableAutomaticChecks")
+    }
+
+    private var automaticInstallationIsOverridden: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.volatileDomain(forName: UserDefaults.argumentDomain)["SUAutomaticallyUpdate"] != nil ||
+            defaults.objectIsForced(forKey: "SUAutomaticallyUpdate")
+    }
+
+    @IBAction func toggleAutomaticAppUpdateChecks(_ sender: NSMenuItem) {
+        guard let updater = updaterController?.updater, !updateChecksAreOverridden else { return }
+        let enablesChecks = !updater.automaticallyChecksForUpdates
+        if !enablesChecks, !automaticInstallationIsOverridden, updater.allowsAutomaticUpdates {
+            // Clear the opt-in before disabling checks, while Sparkle still allows
+            // writing this preference. Turning checks back on must not silently
+            // re-enable automatic installation.
+            updater.automaticallyDownloadsUpdates = false
+        }
+        updater.automaticallyChecksForUpdates = enablesChecks
+        sender.state = updater.automaticallyChecksForUpdates ? .on : .off
+    }
+
+    @IBAction func toggleAutomaticAppUpdateInstallation(_ sender: NSMenuItem) {
+        guard let updater = updaterController?.updater,
+              updater.allowsAutomaticUpdates,
+              !automaticInstallationIsOverridden else { return }
+        updater.automaticallyDownloadsUpdates.toggle()
+        sender.state = updater.automaticallyDownloadsUpdates ? .on : .off
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(toggleAutomaticAppUpdateChecks(_:)):
+            guard let updater = updaterController?.updater else { return false }
+            menuItem.state = updater.automaticallyChecksForUpdates ? .on : .off
+            return !updateChecksAreOverridden
+        case #selector(toggleAutomaticAppUpdateInstallation(_:)):
+            guard let updater = updaterController?.updater else { return false }
+            menuItem.state = updater.automaticallyDownloadsUpdates ? .on : .off
+            return updater.allowsAutomaticUpdates && !automaticInstallationIsOverridden
+        case #selector(actionAutoUpdateRemoteConfig(_:)):
+            menuItem.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
+            return true
+        default:
             return true
         }
     }

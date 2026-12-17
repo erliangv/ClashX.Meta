@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Security
 enum Settings {
     static let defaultMmdbDownloadUrl = "https://github.com/Dreamacro/maxmind-geoip/releases/latest/download/Country.mmdb"
     @UserDefault("mmdbDownloadUrl", defaultValue: defaultMmdbDownloadUrl)
@@ -51,14 +52,37 @@ enum Settings {
     @UserDefault("enableIPV6", defaultValue: false)
     static var enableIPV6: Bool
 
-    static let apiSecretKey = "api-secret"
-
-    static var isApiSecretSet: Bool {
-        return UserDefaults.standard.object(forKey: apiSecretKey) != nil
+    private static var controllerSecretQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "ClashX.Meta") + ".controller",
+         kSecAttrAccount as String: "local-api-secret"]
     }
 
-    @UserDefault(apiSecretKey, defaultValue: "")
-    static var apiSecret: String
+    static func validControllerSecret(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 256 && value.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
+    static func readControllerSecret() -> String? {
+        var query = controllerSecretQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let value = String(data: data, encoding: .utf8),
+              validControllerSecret(value) else { return nil }
+        return value
+    }
+
+    @discardableResult
+    static func saveControllerSecret(_ value: String) -> Bool {
+        guard validControllerSecret(value) else { return false }
+        let attrs = [kSecValueData as String: Data(value.utf8)]
+        let result = SecItemUpdate(controllerSecretQuery as CFDictionary, attrs as CFDictionary)
+        if result == errSecSuccess { return true }
+        guard result == errSecItemNotFound else { return false }
+        return SecItemAdd(controllerSecretQuery.merging(attrs) { _, new in new } as CFDictionary, nil) == errSecSuccess
+    }
 
     @UserDefault("overrideConfigSecret", defaultValue: false)
     static var overrideConfigSecret: Bool

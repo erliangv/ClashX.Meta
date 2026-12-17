@@ -228,7 +228,8 @@ class RemoteConfigManager {
             try? fm.removeItem(atPath: confPath)
         }
 
-        guard fm.createFile(atPath: confPath, contents: string.data(using: .utf8)) else {
+        guard fm.createFile(atPath: confPath, contents: string.data(using: .utf8),
+                            attributes: [.posixPermissions: 0o600]) else {
             return nil
         }
         return confPath

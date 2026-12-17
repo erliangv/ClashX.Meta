@@ -127,18 +127,17 @@ class ClashMetaConfig: NSObject {
                 Int($0)
             }
 
-            var availablePorts = Set(1..<65534)
+            var availablePorts = Set(1...65535)
             availablePorts.subtract(usedPorts)
 
             func update(_ port: Int?) -> Int? {
-                guard let p = port, p != 0 else {
-                    return port
-                }
+                guard let p = port, p != 0 else { return port }
+                guard (1...65535).contains(p) else { return nil }
 
                 if availablePorts.contains(p) {
                     availablePorts.remove(p)
                     return p
-                } else if let p = Set(p..<65534).intersection(availablePorts).min() {
+                } else if let p = availablePorts.lazy.filter({ $0 >= p }).min() ?? availablePorts.min() {
                     availablePorts.remove(p)
                     return p
                 } else {
@@ -152,14 +151,15 @@ class ClashMetaConfig: NSObject {
 
             let ecPort: Int = {
                 if let port = externalController.components(separatedBy: ":").last,
-                   let p = Int(port) {
+                   let p = Int(port), (1...65535).contains(p) {
                     return p
                 } else {
                     return 9090
                 }
             }()
 
-            externalController = "127.0.0.1:\(update(ecPort) ?? 9090)"
+            let preferred = (1...65535).contains(Settings.apiPort) ? Settings.apiPort : ecPort
+            externalController = "127.0.0.1:\(update(preferred) ?? 9090)"
         }
     }
 
@@ -167,6 +167,13 @@ class ClashMetaConfig: NSObject {
         var config = Config()
         let path = await ApiRequest.findConfigPath(configName: ConfigManager.selectConfigName)
 		config.loadDefaultConfigFile(path ?? "")
+        if Settings.overrideConfigSecret, let custom = Settings.readControllerSecret() {
+            config.secret = custom
+        }
+        if config.secret?.isEmpty != false {
+            // Use system-provided random UUID bytes, never a shared default secret.
+            config.secret = UUID().uuidString + UUID().uuidString
+        }
 		ApiRequestTransport.unixSocketPath = config.externalControllerUnix
 		return config
     }

@@ -138,7 +138,7 @@
                                                                     <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="p2c-Ej-Ulq">
                                                                         <numberFormatter key="formatter" formatterBehavior="default10_4" localizesFormat="NO" usesGroupingSeparator="NO" formatWidth="-1" groupingSize="0" minimumIntegerDigits="1" maximumIntegerDigits="42" id="I5q-Bi-gdc">
                                                                             <real key="minimum" value="0.0"/>
-                                                                            <real key="maximum" value="65533"/>
+                                                                            <real key="maximum" value="65535"/>
                                                                         </numberFormatter>
                                                                         <font key="font" metaFont="system"/>
                                                                         <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
@@ -213,20 +213,20 @@
                                                                         <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                                                     </textFieldCell>
                                                                 </textField>
-                                                                <textField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="CE4-Aa-FiI">
+                                                                <secureTextField verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="CE4-Aa-FiI">
                                                                     <rect key="frame" x="75" y="0.0" width="140" height="20"/>
                                                                     <constraints>
                                                                         <constraint firstAttribute="width" priority="999" constant="140" id="dY7-db-fET"/>
                                                                     </constraints>
-                                                                    <textFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="00k-cB-6MR">
+                                                                    <secureTextFieldCell key="cell" scrollable="YES" lineBreakMode="clipping" selectable="YES" editable="YES" sendsActionOnEndEditing="YES" state="on" borderStyle="bezel" drawsBackground="YES" usesSingleLineMode="YES" id="00k-cB-6MR">
                                                                         <font key="font" metaFont="system"/>
                                                                         <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
                                                                         <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
-                                                                    </textFieldCell>
-                                                                </textField>
+                                                                    </secureTextFieldCell>
+                                                                </secureTextField>
                                                                 <button verticalHuggingPriority="750" translatesAutoresizingMaskIntoConstraints="NO" id="N0V-ac-Acm">
                                                                     <rect key="frame" x="223" y="2" width="167" height="16"/>
-                                                                    <buttonCell key="cell" type="check" title="Override Config Setting" bezelStyle="regularSquare" imagePosition="left" enabled="NO" inset="2" id="LW4-cA-3bB">
+                                                                    <buttonCell key="cell" type="check" title="Override Config Setting" bezelStyle="regularSquare" imagePosition="left" inset="2" id="LW4-cA-3bB">
                                                                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                                                                         <font key="font" metaFont="system"/>
                                                                     </buttonCell>
@@ -855,7 +855,7 @@
                                                         <action selector="actionUpdateRemoteConfig:" target="Voe-Tx-rLC" id="umk-nZ-asT"/>
                                                     </connections>
                                                 </menuItem>
-                                                <menuItem title="Auto Update" id="r8s-OI-tgf">
+                                                <menuItem title="Automatically Update Subscriptions" id="r8s-OI-tgf">
                                                     <modifierMask key="keyEquivalentModifierMask"/>
                                                     <connections>
                                                         <action selector="actionAutoUpdateRemoteConfig:" target="Voe-Tx-rLC" id="YMu-H3-jf6"/>
@@ -940,6 +940,18 @@
                                         <modifierMask key="keyEquivalentModifierMask"/>
                                         <connections>
                                             <action selector="checkForUpdates:" target="fth-rt-saN" id="lpG-w8-ucv"/>
+                                        </connections>
+                                    </menuItem>
+                                    <menuItem title="Automatically Check for App Updates" id="uPd-ca-101">
+                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                        <connections>
+                                            <action selector="toggleAutomaticAppUpdateChecks:" target="Voe-Tx-rLC" id="uPd-ca-111"/>
+                                        </connections>
+                                    </menuItem>
+                                    <menuItem title="Automatically Install App Updates" id="uPd-ca-102">
+                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                        <connections>
+                                            <action selector="toggleAutomaticAppUpdateInstallation:" target="Voe-Tx-rLC" id="uPd-ca-112"/>
                                         </connections>
                                     </menuItem>
                                     <menuItem title="Log level" id="3Da-fL-Mzr">

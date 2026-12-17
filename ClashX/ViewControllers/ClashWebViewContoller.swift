@@ -150,30 +150,22 @@ class ClashWebViewContoller: NSViewController {
     func loadWebRecourses() {
         WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeMemoryCache], modifiedSince: Date(timeIntervalSince1970: 0), completionHandler: {})
         // defaults write com.west2online.ClashX webviewUrl "your url"
-        var defaultUrl = "http://127.0.0.1:\(ConfigManager.shared.apiPort)/ui/"
-
-        var params = [String]()
         let cm = ConfigManager.shared
-		
-		params.append("hostname=127.0.0.1")
-		params.append("port=\(cm.apiPort)")
-		
-        if cm.apiSecret != "" {
-            params.append("secret=\(cm.apiSecret)")
-        }
-        if params.count > 0 {
-            defaultUrl += "?"
-            defaultUrl += params.joined(separator: "&")
-        }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "127.0.0.1"
+        components.port = Int(cm.apiPort)
+        components.path = "/ui/"
+        let params = [("hostname", "127.0.0.1"), ("port", cm.apiPort)] +
+            (cm.apiSecret.isEmpty ? [] : [("secret", cm.apiSecret)])
+        // Use the unreserved set: dashboard parsers may decode "+" as a space.
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        components.percentEncodedQuery = params.compactMap { key, value in
+            value.addingPercentEncoding(withAllowedCharacters: unreserved).map { "\(key)=\($0)" }
+        }.joined(separator: "&")
 
-        let url = UserDefaults.standard.string(forKey: "webviewUrl") ?? defaultUrl
-        if let url = URL(string: url) {
-            webview.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 0))
-            return
-        }
-		
-        if let url = URL(string: defaultUrl) {
-            Logger.log("dashboard url:\(defaultUrl)")
+        let customURL = UserDefaults.standard.string(forKey: "webviewUrl").flatMap(URL.init(string:))
+        if let url = customURL ?? components.url {
             webview.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 0))
             return
         }

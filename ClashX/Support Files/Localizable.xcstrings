@@ -34,6 +34,36 @@
         }
       }
     },
+    "Could not save the API secret. Use 1–256 visible ASCII characters without spaces and check Keychain access." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保存 API 密钥。请输入 1–256 个不含空格的可见 ASCII 字符，并检查钥匙串访问权限。"
+          }
+        }
+      }
+    },
+    "Leave blank to keep the saved secret. Changes take effect after restarting ClashX Meta." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空保留已保存的密钥。重启 ClashX Meta 后生效。"
+          }
+        }
+      }
+    },
+    "Use 0 to follow the profile port. Changes take effect after restarting ClashX Meta." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填 0 使用配置文件的端口。重启 ClashX Meta 后生效。"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {

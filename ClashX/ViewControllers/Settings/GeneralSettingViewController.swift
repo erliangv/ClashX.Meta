@@ -83,21 +83,21 @@ class GeneralSettingViewController: NSViewController {
         } else {
             proxyPortTextField.stringValue = "\(ConfigManager.shared.currentConfig?.mixedPort ?? 0)"
         }
-        if Settings.apiPort > 0 {
-            apiPortTextField.stringValue = "\(Settings.apiPort)"
-        } else {
-            apiPortTextField.stringValue = ConfigManager.shared.apiPort
-        }
-
-        apiSecretTextField.stringValue = Settings.apiSecret
-        apiSecretTextField.rx.text.compactMap { $0 }.bind {
-            Settings.apiSecret = $0
-        }.disposed(by: disposeBag)
-
+        apiPortTextField.integerValue = Settings.apiPort
+        apiPortTextField.toolTip = NSLocalizedString(
+            "Use 0 to follow the profile port. Changes take effect after restarting ClashX Meta.", comment: ""
+        )
+        apiSecretTextField.toolTip = NSLocalizedString(
+            "Leave blank to keep the saved secret. Changes take effect after restarting ClashX Meta.", comment: ""
+        )
+        // A stored secret is never read back into the settings UI.
         apiSecretOverrideButton.state = Settings.overrideConfigSecret ? .on : .off
-        apiSecretOverrideButton.rx.state.bind { state in
-            Settings.overrideConfigSecret = state == .on
-        }.disposed(by: disposeBag)
+        apiSecretOverrideButton.target = self
+        apiSecretOverrideButton.action = #selector(saveControllerSecret)
+        apiSecretTextField.target = self
+        apiSecretTextField.action = #selector(saveControllerSecret)
+        apiPortTextField.target = self
+        apiPortTextField.action = #selector(saveControllerPort)
 
         proxyPortTextField.rx.text
             .compactMap { $0 }
@@ -106,23 +106,42 @@ class GeneralSettingViewController: NSViewController {
                 Settings.proxyPort = $0
             }.disposed(by: disposeBag)
 
-        apiPortTextField.rx.text
-            .compactMap { $0 }
-            .compactMap { Int($0) }
-            .bind {
-                Settings.apiPort = $0
-            }.disposed(by: disposeBag)
-        allowApiLanUsageSwitcher.state = Settings.apiPortAllowLan ? .on : .off
-        allowApiLanUsageSwitcher.rx.state.bind { state in
-            Settings.apiPortAllowLan = state == .on
-        }.disposed(by: disposeBag)
-		
-		
-		proxyPortTextField.isEnabled = false
-		apiPortTextField.isEnabled = false
-		apiSecretTextField.isEnabled = false
-		
-		allowApiLanUsageSwitcher.isEnabled = false
+        allowApiLanUsageSwitcher.state = .off
+        allowApiLanUsageSwitcher.isEnabled = false
+        proxyPortTextField.isEnabled = false
+    }
+
+    @objc private func saveControllerPort() {
+        guard let port = Int(apiPortTextField.stringValue), (0...65535).contains(port) else {
+            apiPortTextField.integerValue = Settings.apiPort
+            return
+        }
+        Settings.apiPort = port
+    }
+
+    @objc private func saveControllerSecret(_ sender: NSControl) {
+        if sender === apiSecretOverrideButton, apiSecretOverrideButton.state == .off {
+            Settings.overrideConfigSecret = false
+            return
+        }
+        let secret = apiSecretTextField.stringValue
+        if secret.isEmpty && sender === apiSecretTextField { return }
+        if !secret.isEmpty {
+            guard Settings.saveControllerSecret(secret) else {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = NSLocalizedString("Could not save the API secret. Use 1–256 visible ASCII characters without spaces and check Keychain access.", comment: "")
+                alert.runModal()
+                apiSecretOverrideButton.state = Settings.overrideConfigSecret ? .on : .off
+                return
+            }
+            apiSecretTextField.stringValue = ""
+        } else if !Settings.overrideConfigSecret && Settings.readControllerSecret() == nil {
+            apiSecretOverrideButton.state = .off
+            return
+        }
+        apiSecretOverrideButton.state = .on
+        Settings.overrideConfigSecret = true
     }
 
     override func viewDidAppear() {

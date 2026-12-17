@@ -137,24 +137,25 @@ class MetaTask: NSObject {
     }
 
     func testExternalController(_ server: MetaServer) async -> Bool {
-        var args = [server.externalController]
-        if server.secret != "" {
-            args.append(contentsOf: [
-                "--header",
-                "Authorization: Bearer \(server.secret)"
-            ])
-        }
+        let prefix = "127.0.0.1:"
+        guard server.externalController.hasPrefix(prefix),
+              let port = Int(server.externalController.dropFirst(prefix.count)),
+              (1...65535).contains(port),
+              !server.secret.utf8.contains(where: { $0 < 32 || $0 == 127 }) else { return false }
 
-        guard let data: Data = try? await run(
-            .name("curl"),
-            arguments: Arguments(args),
+        // Read the authorization header via stdin, not process arguments.
+        let header = server.secret.isEmpty ? "" : "Authorization: Bearer \(server.secret)\n"
+        let arguments = ["-q", "--fail", "--silent", "--noproxy", "*",
+                         "--connect-timeout", "1", "--max-time", "2",
+                         "--header", "@-", "http://127.0.0.1:\(port)/"]
+        guard let result = try? await run(
+            .path("/usr/bin/curl"),
+            arguments: Arguments(arguments),
+            input: .string(header),
             output: .data(limit: 65536)
-        ).standardOutput,
-              let str = try? JSONDecoder().decode(MetaCurl.self, from: data),
-              (str.hello == "clash.meta" || str.hello == "mihomo") else {
-            return false
-        }
-        return true
+        ), result.terminationStatus.isSuccess,
+              let reply = try? JSONDecoder().decode(MetaCurl.self, from: result.standardOutput) else { return false }
+        return reply.hello == "clash.meta" || reply.hello == "mihomo"
     }
 
     func formatMsg(_ msg: String) -> String {
