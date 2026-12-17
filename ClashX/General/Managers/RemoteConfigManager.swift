@@ -237,9 +237,7 @@ class RemoteConfigManager {
         guard let savePath else { return NSLocalizedString("Download fail", comment: "") }
 
         do {
-            if FileManager.default.fileExists(atPath: savePath) {
-                try FileManager.default.removeItem(atPath: savePath)
-            }
+            // Replace only after the new file is written; a failed write must keep the old config.
             try newConfig.write(to: URL(fileURLWithPath: savePath), atomically: true, encoding: .utf8)
             return nil
         } catch let err {
