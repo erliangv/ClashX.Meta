@@ -15,7 +15,7 @@ struct ProxyGroupCard: View {
 
 	@State private var isTesting = false
 	@State private var isUpdatingSelect = false
-	@State private var collapseOverride = false
+	@State private var searchExpansionOverride: Bool?
 	@State private var isHeaderHover = false
 
 	private var isSelectable: Bool {
@@ -39,12 +39,15 @@ struct ProxyGroupCard: View {
 		matchesFilter(proxyGroup.name)
 	}
 
-	private var forceOpen: Bool {
-		!filterSegments.isEmpty && !nameMatched && !collapseOverride
+	private var autoExpandsForSearch: Bool {
+		!filterSegments.isEmpty && !nameMatched
 	}
 
 	private var effectiveIsOpen: Bool {
-		proxyGroup.isOpen || forceOpen
+		if autoExpandsForSearch {
+			return searchExpansionOverride ?? true
+		}
+		return proxyGroup.isOpen
 	}
 
 	private var visibleProxies: [DBProxy] {
@@ -78,7 +81,7 @@ struct ProxyGroupCard: View {
 				.stroke(DashboardTheme.cardBorder, lineWidth: DashboardTheme.cardBorderWidth)
 		)
 		.onChange(of: searchString.string) { _ in
-			collapseOverride = false
+			searchExpansionOverride = nil
 		}
 		.animation(.easeInOut(duration: 0.2), value: effectiveIsOpen)
 	}
@@ -207,8 +210,9 @@ struct ProxyGroupCard: View {
 	}
 
 	func toggle() {
-		if forceOpen {
-			collapseOverride = true
+		if autoExpandsForSearch {
+			// Search-only expansion should not change the group's saved state.
+			searchExpansionOverride = !effectiveIsOpen
 		} else {
 			proxyGroup.isOpen.toggle()
 		}
