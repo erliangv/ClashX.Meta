@@ -60,6 +60,7 @@ class ClashWebViewContoller: NSViewController {
     let webview: CustomWKWebView = .init()
     let disposeBag = DisposeBag()
     let minSize = NSSize(width: 920, height: 580)
+    private var loadedDashboardURL: URL?
     var lastSize: CGSize? {
         get {
             if let str = UserDefaults.standard.value(forKey: "ClashWebViewContoller.lastSize") as? String {
@@ -104,10 +105,11 @@ class ClashWebViewContoller: NSViewController {
 			self?.webview.reload()
         }.disposed(by: disposeBag)
 
-        NotificationCenter.default.rx.notification(.reloadDashboard).bind {
-            [weak self] _ in
-            self?.webview.reload()
-        }.disposed(by: disposeBag)
+        NotificationCenter.default.rx.notification(.reloadDashboard)
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] _ in
+                self?.loadWebRecourses()
+            }.disposed(by: disposeBag)
 
         loadWebRecourses()
     }
@@ -148,7 +150,6 @@ class ClashWebViewContoller: NSViewController {
     }
 
     func loadWebRecourses() {
-        WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeMemoryCache], modifiedSince: Date(timeIntervalSince1970: 0), completionHandler: {})
         // defaults write com.west2online.ClashX webviewUrl "your url"
         let cm = ConfigManager.shared
         var components = URLComponents()
@@ -166,7 +167,14 @@ class ClashWebViewContoller: NSViewController {
 
         let customURL = UserDefaults.standard.string(forKey: "webviewUrl").flatMap(URL.init(string:))
         if let url = customURL ?? components.url {
-            webview.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 0))
+            if url == loadedDashboardURL, webview.url != nil {
+                // Keep the current tab/fragment if the controller is unchanged.
+                webview.reload()
+            } else {
+                loadedDashboardURL = url
+                // A core restart may have picked a different port or credential.
+                webview.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 0))
+            }
             return
         }
         Logger.log("load dashboard url fail", level: .error)
