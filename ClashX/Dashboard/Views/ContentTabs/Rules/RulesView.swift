@@ -25,11 +25,15 @@ struct RulesView: View {
 	
 	
 	var body: some View {
+		// Materialize the filtered rows once per render, not once per visible divider.
+		let visibleRules = rules
+		let lastIndex = visibleRules.count - 1
+
 		ScrollView {
 			LazyVStack(spacing: 0) {
-				ForEach(rules, id: \.element.id) { item in
+				ForEach(visibleRules, id: \.element.id) { item in
 					RuleItemView(index: item.offset + 1, rule: item.element, columnWidths: columnWidths)
-					if item.offset < rules.count - 1 {
+					if item.offset < lastIndex {
 						Divider().opacity(0.3)
 					}
 				}
