@@ -155,45 +155,58 @@ class NetworkChangeNotifier {
 
     static func currentSystemProxySetting() -> (UInt, UInt, UInt) {
         let proxiesSetting = getRawProxySetting()
-        let httpProxy = proxiesSetting[kCFNetworkProxiesHTTPPort as String] as? UInt ?? 0
-        let socksProxy = proxiesSetting[kCFNetworkProxiesSOCKSPort as String] as? UInt ?? 0
-        let httpsProxy = proxiesSetting[kCFNetworkProxiesHTTPSPort as String] as? UInt ?? 0
-        return (httpProxy, httpsProxy, socksProxy)
+        func activePort(_ enabledKey: CFString, _ portKey: CFString) -> UInt {
+            guard (proxiesSetting[enabledKey as String] as? NSNumber)?.boolValue == true,
+                  let port = proxiesSetting[portKey as String] as? UInt,
+                  (1...65535).contains(port) else { return 0 }
+            return port
+        }
+        return (
+            activePort(kCFNetworkProxiesHTTPEnable, kCFNetworkProxiesHTTPPort),
+            activePort(kCFNetworkProxiesHTTPSEnable, kCFNetworkProxiesHTTPSPort),
+            activePort(kCFNetworkProxiesSOCKSEnable, kCFNetworkProxiesSOCKSPort)
+        )
+    }
+
+    private static func matchesLocalProxy(
+        _ settings: [String: Any], _ port: Int, _ enabledKey: CFString,
+        _ hostKey: CFString, _ portKey: CFString, allowMissing: Bool = false
+    ) -> Bool {
+        let enabled = (settings[enabledKey as String] as? NSNumber)?.boolValue == true
+        guard port > 0 else { return !allowMissing && !enabled }
+        return enabled && settings[hostKey as String] as? String == "127.0.0.1" &&
+            settings[portKey as String] as? Int == port
+    }
+
+    private static func matchesClashProxy(
+        _ settings: [String: Any], httpPort: Int, socksPort: Int, partial: Bool
+    ) -> Bool {
+        guard httpPort > 0 || socksPort > 0 else { return false }
+        let http = matchesLocalProxy(settings, httpPort, kCFNetworkProxiesHTTPEnable,
+                                     kCFNetworkProxiesHTTPProxy, kCFNetworkProxiesHTTPPort, allowMissing: partial)
+        let https = matchesLocalProxy(settings, httpPort, kCFNetworkProxiesHTTPSEnable,
+                                      kCFNetworkProxiesHTTPSProxy, kCFNetworkProxiesHTTPSPort, allowMissing: partial)
+        let socks = matchesLocalProxy(settings, socksPort, kCFNetworkProxiesSOCKSEnable,
+                                      kCFNetworkProxiesSOCKSProxy, kCFNetworkProxiesSOCKSPort, allowMissing: partial)
+        return partial ? (http || https || socks) : (http && https && socks)
     }
 
     static func isCurrentSystemSetToClash(looser: Bool = false) -> Bool {
-        let (http, https, socks) = NetworkChangeNotifier.currentSystemProxySetting()
-        let currentPort = ConfigManager.shared.currentConfig?.usedHttpPort ?? 0
-        let currentSocks = ConfigManager.shared.currentConfig?.usedSocksPort ?? 0
-        if currentPort == currentSocks, currentPort == 0 {
-            return false
-        }
-        if looser {
-            return http == currentPort || https == currentPort || socks == currentSocks
-        } else {
-            return http == currentPort && https == currentPort && socks == currentSocks
-        }
+        guard let config = ConfigManager.shared.currentConfig else { return false }
+        return matchesClashProxy(getRawProxySetting(), httpPort: config.usedHttpPort,
+                                 socksPort: config.usedSocksPort, partial: looser)
     }
 
     static func hasInterfaceProxySetToClash() -> Bool {
-        let currentPort = ConfigManager.shared.currentConfig?.usedHttpPort
-        let currentSocks = ConfigManager.shared.currentConfig?.usedSocksPort
-        if let prefRef = SCPreferencesCreate(nil, "ClashX" as CFString, nil),
-           let sets = SCPreferencesGetValue(prefRef, kSCPrefNetworkServices) {
-            for key in sets.allKeys {
-                let dict = sets[key] as? NSDictionary
-                let proxySettings = dict?["Proxies"] as? [String: Any]
-                if currentPort != nil {
-                    if proxySettings?[kCFNetworkProxiesHTTPPort as String] as? Int == currentPort ||
-                        proxySettings?[kCFNetworkProxiesHTTPSPort as String] as? Int == currentPort {
-                        return true
-                    }
-                }
-                if currentSocks != nil {
-                    if proxySettings?[kCFNetworkProxiesSOCKSPort as String] as? Int == currentSocks {
-                        return true
-                    }
-                }
+        guard let config = ConfigManager.shared.currentConfig,
+              let prefRef = SCPreferencesCreate(nil, "ClashX" as CFString, nil),
+              let sets = SCPreferencesGetValue(prefRef, kSCPrefNetworkServices) else { return false }
+        for key in sets.allKeys {
+            let dict = sets[key] as? NSDictionary
+            if let proxies = dict?["Proxies"] as? [String: Any],
+               matchesClashProxy(proxies, httpPort: config.usedHttpPort,
+                                 socksPort: config.usedSocksPort, partial: true) {
+                return true
             }
         }
         return false

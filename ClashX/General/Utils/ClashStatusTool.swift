@@ -18,7 +18,7 @@ actor ClashStatusTool {
             retryCount = 0
             return
         }
-        guard cfg.usedHttpPort == 0 else {
+        guard cfg.usedHttpPort == 0, cfg.usedSocksPort == 0 else {
             retryCount = 0
             return
         }

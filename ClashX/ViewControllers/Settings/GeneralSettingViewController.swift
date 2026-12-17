@@ -78,10 +78,11 @@ class GeneralSettingViewController: NSViewController {
             Settings.enableIPV6 = $0
         }.disposed(by: disposeBag)
 
-        if Settings.proxyPort > 0 {
-            proxyPortTextField.stringValue = "\(Settings.proxyPort)"
+        if let config = ConfigManager.shared.currentConfig {
+            let activePort = config.usedHttpPort > 0 ? config.usedHttpPort : config.usedSocksPort
+            proxyPortTextField.integerValue = activePort
         } else {
-            proxyPortTextField.stringValue = "\(ConfigManager.shared.currentConfig?.mixedPort ?? 0)"
+            proxyPortTextField.integerValue = Settings.proxyPort
         }
         apiPortTextField.integerValue = Settings.apiPort
         apiPortTextField.toolTip = NSLocalizedString(

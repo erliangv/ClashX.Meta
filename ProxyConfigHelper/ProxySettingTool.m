@@ -62,24 +62,24 @@
                 return;
             }
             
-            int savedHttpPort = ((NSNumber *)(proxySetting[(__bridge NSString *)kCFNetworkProxiesHTTPPort])).intValue;
-            int savedHttpsPort = ((NSNumber *)(proxySetting[(__bridge NSString *)kCFNetworkProxiesHTTPSPort])).intValue;
-            int savedSocksPort = ((NSNumber *)(proxySetting[(__bridge NSString *)kCFNetworkProxiesSOCKSPort])).intValue;
-            
-            
+            // A saved profile can legitimately enable only one proxy protocol.
+            // Discard it only if it is this same ClashX configuration.
             BOOL shouldIgnoreAndReset =
-            [proxySetting[(__bridge NSString *)kCFNetworkProxiesHTTPProxy] isEqualToString:@"127.0.0.1"] &&
-            [proxySetting[(__bridge NSString *)kCFNetworkProxiesSOCKSProxy] isEqualToString:@"127.0.0.1"] &&
-            ((NSNumber *)(proxySetting[(__bridge NSString *)kCFNetworkProxiesHTTPEnable])).boolValue &&
-            ((NSNumber *)(proxySetting[(__bridge NSString *)kCFNetworkProxiesHTTPSEnable])).boolValue&&
-            savedHttpPort == port&&
-            savedHttpsPort == port&&
-            savedSocksPort== socksPort;
-            
-            if (savedHttpPort <= 0 || savedHttpsPort <= 0 || savedSocksPort <=0) {
-                shouldIgnoreAndReset = YES;
-            }
-            
+            (port > 0 || socksPort > 0) &&
+            [self proxySetting:proxySetting matchesPort:port
+                        enableKey:kCFNetworkProxiesHTTPEnable
+                          hostKey:kCFNetworkProxiesHTTPProxy
+                          portKey:kCFNetworkProxiesHTTPPort] &&
+            [self proxySetting:proxySetting matchesPort:port
+                        enableKey:kCFNetworkProxiesHTTPSEnable
+                          hostKey:kCFNetworkProxiesHTTPSProxy
+                          portKey:kCFNetworkProxiesHTTPSPort] &&
+            [self proxySetting:proxySetting matchesPort:socksPort
+                        enableKey:kCFNetworkProxiesSOCKSEnable
+                          hostKey:kCFNetworkProxiesSOCKSProxy
+                          portKey:kCFNetworkProxiesSOCKSPort] &&
+            ![proxySetting[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigEnable] boolValue];
+
             if (shouldIgnoreAndReset) {
                 [self disableProxySetting:ref interface:key];
                 return;
@@ -110,35 +110,41 @@
 }
 
 
+- (BOOL)proxySetting:(NSDictionary *)settings matchesPort:(int)port
+           enableKey:(CFStringRef)enableKey hostKey:(CFStringRef)hostKey portKey:(CFStringRef)portKey {
+    BOOL enabled = [settings[(__bridge NSString *)enableKey] boolValue];
+    if (port <= 0) { return !enabled; }
+    return enabled &&
+           [settings[(__bridge NSString *)hostKey] isEqual:@"127.0.0.1"] &&
+           [settings[(__bridge NSString *)portKey] intValue] == port;
+}
+
 - (NSDictionary *)getProxySetting:(BOOL)enable port:(int) port
                         socksPort: (int)socksPort pac:(NSString *)pac
                        ignoreList:(NSArray<NSString *>*)ignoreList {
     
     NSMutableDictionary *proxySettings = [NSMutableDictionary dictionary];
+    BOOL enableHTTP = enable && port > 0 && port <= 65535;
+    BOOL enableSOCKS = enable && socksPort > 0 && socksPort <= 65535;
+    BOOL enablePac = [pac length] > 0;
     
-    NSString *ip = enable ? @"127.0.0.1" : @"";
-    NSInteger enableInt = enable ? 1 : 0;
-    NSInteger enablePac = [pac length] > 0;
-    
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPProxy] = ip;
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPEnable] = @(enableInt);
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSProxy] = ip;
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSEnable] = @(enableInt);
-    
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSProxy] = ip;
-    proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSEnable] = @(enableInt);
-    
-    if (enable) {
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPProxy] = enableHTTP ? @"127.0.0.1" : @"";
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPEnable] = @(enableHTTP);
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSProxy] = enableHTTP ? @"127.0.0.1" : @"";
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSEnable] = @(enableHTTP);
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSProxy] = enableSOCKS ? @"127.0.0.1" : @"";
+    proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSEnable] = @(enableSOCKS);
+    if (enableHTTP) {
         proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPPort] = @(port);
         proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSPort] = @(port);
-        proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSPort] = @(socksPort);
-        proxySettings[(__bridge NSString *)kCFNetworkProxiesExcludeSimpleHostnames] = @(YES);
-    } else {
-        proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPPort] = nil;
-        proxySettings[(__bridge NSString *)kCFNetworkProxiesHTTPSPort] = nil;
-        proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSPort] = nil;
     }
-    
+    if (enableSOCKS) {
+        proxySettings[(__bridge NSString *)kCFNetworkProxiesSOCKSPort] = @(socksPort);
+    }
+    if (enable) {
+        proxySettings[(__bridge NSString *)kCFNetworkProxiesExcludeSimpleHostnames] = @(YES);
+    }
+
     proxySettings[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigEnable] = @(enablePac);
     if (enablePac) {
         proxySettings[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigURLString] = pac;

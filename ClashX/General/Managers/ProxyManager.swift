@@ -252,7 +252,8 @@ final class ProxyManager: NSObject {
     private func enableSystemProxy(skipSavingOriginal: Bool = false) async -> Bool {
         let port = ConfigManager.shared.currentConfig?.usedHttpPort ?? 0
         let socketPort = ConfigManager.shared.currentConfig?.usedSocksPort ?? 0
-        guard port > 0 && socketPort > 0 else {
+        guard (0...65535).contains(port), (0...65535).contains(socketPort),
+              port > 0 || socketPort > 0 else {
             Logger.log("enableSystemProxy fail: invalid port \(port) \(socketPort)", level: .error)
             return false
         }
