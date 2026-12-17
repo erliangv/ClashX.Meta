@@ -18,6 +18,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem!
     @MainActor private var isSwitchingProxyMode = false
     @MainActor private var configMenuGeneration: UInt64 = 0
+    @MainActor private var statusMenuOpenRefresh: Task<Void, Never>?
+    @MainActor private var statusMenuIsTracking = false
+    @MainActor private var lastStatusMenuPadding: Bool?
     @MainActor private var statusMenuInitialized = false
     @MainActor private var systemProxyMenuUpdateInFlight = false
     @MainActor private var allowLanMenuUpdateInFlight = false
@@ -878,15 +881,28 @@ extension AppDelegate: NSMenuItemValidation {
 
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard ConfigManager.shared.kernelState.isOperational else { return }
-		Task {
-			await updateConfigFiles()
+        guard menu === statusMenu, ConfigManager.shared.kernelState.isOperational else { return }
+        let padding = hasMenuSelected()
+        guard padding != lastStatusMenuPadding else { return }
+        lastStatusMenuPadding = padding
+        NotificationCenter.default.post(name: .proxyMeneViewShowLeftPadding,
+                                        object: nil,
+                                        userInfo: ["show": padding])
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // AppKit can validate repeatedly while a menu tracks, including after
+        // we update rows ourselves. Only opening the status menu starts a read.
+        guard menu === statusMenu, !statusMenuIsTracking else { return }
+        statusMenuIsTracking = true
+        guard statusMenuOpenRefresh == nil, ConfigManager.shared.kernelState.isOperational else { return }
+        statusMenuOpenRefresh = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { statusMenuOpenRefresh = nil }
+            await updateConfigFiles()
             await MenuItemFactory.refreshExistingMenuItems()
             await ConfigReloadManager.shared.syncConfig()
         }
-        NotificationCenter.default.post(name: .proxyMeneViewShowLeftPadding,
-                                        object: nil,
-                                        userInfo: ["show": hasMenuSelected()])
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
@@ -896,6 +912,7 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        if menu === statusMenu { statusMenuIsTracking = false }
         menu.items.forEach {
             ($0.view as? ProxyGroupMenuHighlightDelegate)?.highlight(item: nil)
         }

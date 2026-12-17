@@ -14,6 +14,7 @@ class MenuItemFactory {
     // Retain the model backing the installed menu's weak group/provider links.
     private static var cachedProxyData: ClashProxyResp?
     private static var cachedProxyShape: ProxyMenuShape?
+    @MainActor private static let refreshQueue = ProxyMenuRefreshQueue()
 
     private struct ProxyMenuShape: Equatable {
         struct Member: Equatable {
@@ -82,7 +83,29 @@ class MenuItemFactory {
 
     @MainActor
     static func refreshExistingMenuItems() async {
-        guard let snapshot = await ApiRequest.requestProxyMenuSnapshot(), !Task.isCancelled else { return }
+        await refreshQueue.request(.passive, perform: performProxyMenuRefresh)
+    }
+
+    @MainActor
+    static func recreateProxyMenuItems() async {
+        await refreshQueue.request(.rebuild, perform: performProxyMenuRefresh)
+    }
+
+    @MainActor
+    private static func performProxyMenuRefresh(revision: UInt64, rebuild: Bool) async {
+        let backendID = RemoteControlManager.selectConfig?.uuid
+        let socketPath = ApiRequestTransport.unixSocketPath
+        let configName = ConfigManager.selectConfigName
+
+        func isCurrent() -> Bool {
+            refreshQueue.isCurrent(revision) && !Task.isCancelled &&
+                backendID == RemoteControlManager.selectConfig?.uuid &&
+                socketPath == ApiRequestTransport.unixSocketPath &&
+                configName == ConfigManager.selectConfigName &&
+                ConfigManager.shared.kernelState.isOperational
+        }
+
+        guard let snapshot = await ApiRequest.requestProxyMenuSnapshot(), isCurrent() else { return }
         let info = snapshot.proxies
 
         // An unavailable provider endpoint must not make a working menu lose rows.
@@ -91,8 +114,12 @@ class MenuItemFactory {
 
         let groups = orderedProxyGroups(info)
         let shape = makeProxyMenuShape(info, orderedGroups: groups)
-        if shape != cachedProxyShape {
-            await refreshMenuItems(mergedData: info, orderedGroups: groups, shape: shape)
+        if rebuild || shape != cachedProxyShape {
+            refreshMenuItems(mergedData: info, orderedGroups: groups, shape: shape)
+
+            let resp = await ApiRequest.requestRuleProviderList()
+            guard isCurrent() else { return }
+            refreshRuleProviderMenuItems(resp.allProviders.map { $0.value })
             return
         }
 
@@ -102,26 +129,11 @@ class MenuItemFactory {
     }
 
     @MainActor
-    static func recreateProxyMenuItems() async {
-        guard let snapshot = await ApiRequest.requestProxyMenuSnapshot(), !Task.isCancelled,
-              snapshot.providersAvailable || cachedProxyData?.enclosingProviderResp == nil else { return }
-        let groups = orderedProxyGroups(snapshot.proxies)
-        let shape = makeProxyMenuShape(snapshot.proxies, orderedGroups: groups)
-        await refreshMenuItems(mergedData: snapshot.proxies, orderedGroups: groups, shape: shape)
-    }
-
-    @MainActor
-    static func recreateRuleProvidersMenuItems() async {
-		let resp = await ApiRequest.requestRuleProviderList()
-		refreshRuleProviderMenuItems(resp.allProviders.map({ $0.value }))
-    }
-
-    @MainActor
     private static func refreshMenuItems(
         mergedData proxyInfo: ClashProxyResp,
         orderedGroups: [ClashProxy],
         shape: ProxyMenuShape
-    ) async {
+    ) {
         let leftPadding = AppDelegate.shared.hasMenuSelected()
 
         let hideState = NSControl.StateValue(rawValue: hideUnselectable)
@@ -174,7 +186,6 @@ class MenuItemFactory {
         cachedProxyShape = shape
 
         refreshProxyProviderMenuItems(mergedData: proxyInfo)
-        await recreateRuleProvidersMenuItems()
     }
 
     static func generateSwitchConfigMenuItems() async -> [NSMenuItem] {
@@ -540,7 +551,7 @@ extension MenuItemFactory {
             ConfigManager.recordProxySelection(group: proxyGroup, selected: proxyName)
 
             await ConnectionManager.closeConnection(for: proxyGroup)
-            await refreshExistingMenuItems()
+            await refreshQueue.request(.invalidate, perform: performProxyMenuRefresh)
         }
     }
 
@@ -553,4 +564,59 @@ extension MenuItemFactory {
     }
 
     @objc static func empty() {}
+}
+
+
+// Passive validation joins any refresh already running. Only an explicit model
+// change queues another read, and all changes queued during a read share one pass.
+@MainActor
+private final class ProxyMenuRefreshQueue {
+    enum Request {
+        case passive
+        case invalidate
+        case rebuild
+    }
+
+    private var task: Task<Void, Never>?
+    private var revision: UInt64 = 0
+    private var needsRefresh = false
+    private var needsRebuild = false
+
+    func isCurrent(_ revision: UInt64) -> Bool {
+        self.revision == revision
+    }
+
+    func request(
+        _ request: Request,
+        perform: @escaping @MainActor (UInt64, Bool) async -> Void
+    ) async {
+        if request != .passive {
+            // Once invalidated, further changes are included in the next pass.
+            if !needsRefresh { revision &+= 1 }
+            needsRefresh = true
+            needsRebuild = needsRebuild || request == .rebuild
+        }
+
+        if let task {
+            await task.value
+            return
+        }
+
+        needsRefresh = true
+        let task = Task { @MainActor in
+            defer { self.task = nil }
+            while self.needsRefresh {
+                let revision = self.revision
+                let rebuild = self.needsRebuild
+                self.needsRefresh = false
+                self.needsRebuild = false
+                await perform(revision, rebuild)
+                if !self.isCurrent(revision) {
+                    self.needsRebuild = self.needsRebuild || rebuild
+                }
+            }
+        }
+        self.task = task
+        await task.value
+    }
 }
