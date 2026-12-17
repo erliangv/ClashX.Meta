@@ -127,10 +127,12 @@ final class ApiRequestStream {
 				let stream = await ApiRequestTransport.req(uri, requiresCoreRunning: requiresCoreRunning).stream
 				var didConnect = false
 				for try await line in stream {
+					guard self?.isCurrentStream(type, generation: generation) == true else { return }
 					if !didConnect {
 						didConnect = true
 						await self?.streamDidConnect(type)
 					}
+					guard self?.isCurrentStream(type, generation: generation) == true else { return }
 					await self?.streamDidReceiveMessage(type, text: line)
 				}
 				await self?.streamDidDisconnect(type, error: nil, generation: generation)
@@ -147,13 +149,18 @@ final class ApiRequestStream {
 	}
 
 	@MainActor
-	private func scheduleRetry(for type: StreamType) {
-		guard !isTerminating else { return }
+	private func isCurrentStream(_ type: StreamType, generation: UUID) -> Bool {
+		!isTerminating && streamGenerations[type] == generation
+	}
+
+	@MainActor
+	private func scheduleRetry(for type: StreamType, generation: UUID) {
+		guard isCurrentStream(type, generation: generation) else { return }
 		let delay = streamRetryDelays[type] ?? 1
 		cancelRetryTask(for: type)
 		streamRetryTasks[type] = Task { @MainActor [weak self] in
 			try? await Task.sleep(seconds: delay)
-			guard let self, !Task.isCancelled, !self.isTerminating else { return }
+			guard let self, !Task.isCancelled, self.isCurrentStream(type, generation: generation) else { return }
 			self.startStream(for: type)
 		}
 		streamRetryDelays[type] = delay * 2
@@ -220,7 +227,7 @@ final class ApiRequestStream {
 
 	@MainActor
 	private func streamDidDisconnect(_ type: StreamType, error: Error?, generation: UUID) async {
-		guard streamGenerations[type] == generation else { return }
+		guard isCurrentStream(type, generation: generation) else { return }
 
 		if let err = error, (err as? HTTPParserError) != .invalidEOFState {
 			Logger.log("\(type)Stream did disconnect with error: \(err.localizedDescription)", level: .error)
@@ -234,11 +241,11 @@ final class ApiRequestStream {
 		}
 
 		if type == .logging {
-			await verifyCoreHealthAfterStreamDisconnect()
+			await verifyCoreHealthAfterStreamDisconnect(generation: generation)
 		} else if type == .traffic {
 			await notifyTrafficUpdate(up: 0, down: 0)
 		}
-		scheduleRetry(for: type)
+		scheduleRetry(for: type, generation: generation)
 	}
 
 	// MARK: Core Health Verification
@@ -251,8 +258,8 @@ final class ApiRequestStream {
 	}
 
 	@MainActor
-	private func verifyCoreHealthAfterStreamDisconnect() async {
-		guard !isTerminating else { return }
+	private func verifyCoreHealthAfterStreamDisconnect(generation: UUID) async {
+		guard isCurrentStream(.logging, generation: generation) else { return }
 		let state = ConfigManager.shared.kernelState
 		guard state.isOperational || state == .disconnected else { return }
 
@@ -260,7 +267,8 @@ final class ApiRequestStream {
 
 		// Ignore the result if the core was restarted during verification.
 		let currentState = ConfigManager.shared.kernelState
-		guard !isTerminating, currentState.isOperational || currentState == .disconnected else { return }
+		guard isCurrentStream(.logging, generation: generation),
+			  currentState.isOperational || currentState == .disconnected else { return }
 		Logger.log("Core health verdict: \(health). kernelState: \(currentState)", level: .info)
 
 		switch health {
