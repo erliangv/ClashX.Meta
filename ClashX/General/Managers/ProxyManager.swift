@@ -57,8 +57,11 @@ final class ProxyManager: NSObject {
     /// Combine mirror of runtimeState.tunActive for SwiftUI (ConfigView toggle sync).
     @Published private(set) var runtimeTunActive: Bool = false
 
-    /// Monotonically increasing counter; stale TUN XPC completions are discarded.
+    /// Serialize controller and Helper writes, not just application of their replies.
     private var tunApplyGeneration: UInt64 = 0
+    private var pendingTunApply: Task<Bool, Never>?
+    private var tunUserGeneration: UInt64 = 0
+    @Published private(set) var isApplyingUserTunChange = false
 
     var state: StateSnapshot {
         .init(intent: userIntent, runtime: runtimeState, suspend: suspendState)
@@ -142,6 +145,7 @@ final class ProxyManager: NSObject {
     // MARK: - User Actions
 
     func setSystemProxyEnabled(_ enabled: Bool) async {
+        guard RemoteControlManager.selectConfig == nil else { return }
         // Takeover branch: system proxy was set by another app.
         if runtimeState.systemProxySetByOther {
             if !enabled {
@@ -200,21 +204,37 @@ final class ProxyManager: NSObject {
     }
 
     func setTunEnabled(_ enabled: Bool) async {
+        guard ExitManager.shared.quitState == .idle else { return }
+        tunUserGeneration &+= 1
+        let request = tunUserGeneration
+        let controllerID = RemoteControlManager.selectConfig?.uuid
+        isApplyingUserTunChange = true
+        defer {
+            if request == tunUserGeneration {
+                isApplyingUserTunChange = false
+                notifyStateChanged()
+            }
+        }
+        // Remote TUN is an explicit controller operation, not a preference
+        // for this Mac, and must not depend on this Mac's SSID.
+        if controllerID != nil {
+            _ = await applyTunOnKernel(enabled: enabled, reportFailure: true)
+            return
+        }
         if enabled {
             let allowed = await SSIDSuspendTool.shared.checkAndHandleOverride(
                 isTun: true, requestedEnable: enabled)
-            if !allowed {
-                notifyStateChanged()
-                return
-            }
-            let success = await enableTun(reportFailure: true)
-            guard success else {
-                notifyStateChanged()
-                return
-            }
+            guard allowed, request == tunUserGeneration,
+                  controllerID == RemoteControlManager.selectConfig?.uuid else { return }
+            let success = await enableTun(reportFailure: true, userRequest: request)
+            guard success else { return }
         } else {
+            // Keep an explicit Off as the intent even if the controller was
+            // unreachable; a later reconciliation should not turn TUN back on.
             _ = await disableTun(reportFailure: true)
         }
+        guard request == tunUserGeneration, ExitManager.shared.quitState == .idle,
+              controllerID == RemoteControlManager.selectConfig?.uuid else { return }
         var newIntent = userIntent
         newIntent.tunEnabled = enabled
         newIntent.tunOverridden = true
@@ -227,6 +247,7 @@ final class ProxyManager: NSObject {
     func reconcileState() async {
         await syncTunState()
         syncSystemProxyState()
+        guard RemoteControlManager.selectConfig == nil else { return }
 
         if suspendState.isSuspended {
             // SSID suspension applies to ClashX, not another app's proxy.
@@ -263,8 +284,10 @@ final class ProxyManager: NSObject {
 
     @discardableResult
     private func enableSystemProxy(skipSavingOriginal: Bool = false, reportFailure: Bool = false) async -> Bool {
-        let config = ConfigManager.shared.currentConfig
-        if RemoteControlManager.selectConfig == nil, config?.listenerExcludesLocalIPv4 == true {
+        guard RemoteControlManager.selectConfig == nil,
+              ConfigManager.shared.currentConfigControllerID == nil,
+              let config = ConfigManager.shared.currentConfig else { return false }
+        if config.listenerExcludesLocalIPv4 {
             Logger.log("System proxy not applied: the local proxy listener does not include 127.0.0.1", level: .warning)
             if reportFailure {
                 UserNotificationCenter.shared.post(
@@ -275,8 +298,8 @@ final class ProxyManager: NSObject {
             }
             return false
         }
-        let port = config?.usedHttpPort ?? 0
-        let socketPort = config?.usedSocksPort ?? 0
+        let port = config.usedHttpPort
+        let socketPort = config.usedSocksPort
         guard (0...65535).contains(port), (0...65535).contains(socketPort),
               port > 0 || socketPort > 0 else {
             Logger.log("enableSystemProxy fail: invalid port \(port) \(socketPort)", level: .error)
@@ -297,7 +320,11 @@ final class ProxyManager: NSObject {
                 return false
             }
         }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, RemoteControlManager.selectConfig == nil,
+              ConfigManager.shared.currentConfigControllerID == nil,
+              let current = ConfigManager.shared.currentConfig,
+              current.usedHttpPort == port, current.usedSocksPort == socketPort,
+              !current.listenerExcludesLocalIPv4 else { return false }
 
         do {
             let message = ProxyConfigHelperMessages.EnableProxy(
@@ -336,6 +363,7 @@ final class ProxyManager: NSObject {
 
     @discardableResult
     private func disableSystemProxy(force: Bool = false) async -> Bool {
+        guard RemoteControlManager.selectConfig == nil else { return false }
         // 1) force or user opted out of restore or savedProxyInfo nil/empty -> DisableProxy (clear all)
         // 2) otherwise -> RestoreProxy (re-apply savedProxyInfo)
         // Per decision: empty savedProxyInfo (user had no proxy originally) is
@@ -392,7 +420,7 @@ final class ProxyManager: NSObject {
     // MARK: - TUN Helpers
 
     private func reconcileTun() async {
-        guard !suspendState.isSuspended else { return }
+        guard !suspendState.isSuspended, !isApplyingUserTunChange else { return }
 
         if userIntent.tunOverridden {
             if userIntent.tunEnabled {
@@ -404,11 +432,15 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableTun(reportFailure: Bool = false) async -> Bool {
+    private func enableTun(reportFailure: Bool = false, userRequest: UInt64? = nil) async -> Bool {
+        let controllerID = RemoteControlManager.selectConfig?.uuid
         if await SSIDSuspendTool.shared.shouldSuspend() {
             Logger.log("not enableTun due to ssid in disabled list", level: .info)
             return false
         }
+        guard controllerID == RemoteControlManager.selectConfig?.uuid,
+              userRequest.map({ $0 == tunUserGeneration }) ?? !isApplyingUserTunChange
+        else { return false }
         return await applyTunOnKernel(enabled: true, reportFailure: reportFailure)
     }
 
@@ -417,15 +449,38 @@ final class ProxyManager: NSObject {
         await applyTunOnKernel(enabled: false, reportFailure: reportFailure)
     }
 
-    /// Single point that drives every TUN state change.
+    /// Single point that drives every regular TUN state change.
     @discardableResult
     private func applyTunOnKernel(enabled: Bool, reportFailure: Bool) async -> Bool {
-        if enabled && ExitManager.shared.quitState != .idle { return false }
-        tunApplyGeneration += 1
+        guard ExitManager.shared.quitState == .idle else { return false }
+        tunApplyGeneration &+= 1
         let generation = tunApplyGeneration
+        let controllerID = RemoteControlManager.selectConfig?.uuid
+        let previous = pendingTunApply
+        let task = Task { @MainActor in
+            _ = await previous?.value
+            return await self.performTunChange(enabled: enabled, reportFailure: reportFailure,
+                                               generation: generation, controllerID: controllerID)
+        }
+        pendingTunApply = task
+        let result = await task.value
+        if generation == tunApplyGeneration {
+            pendingTunApply = nil
+        }
+        return result && generation == tunApplyGeneration
+    }
+
+    private func performTunChange(
+        enabled: Bool, reportFailure: Bool, generation: UInt64, controllerID: String?
+    ) async -> Bool {
+        func isCurrent() -> Bool {
+            generation == tunApplyGeneration && ExitManager.shared.quitState == .idle &&
+                controllerID == RemoteControlManager.selectConfig?.uuid
+        }
+        guard isCurrent() else { return false }
         Logger.log("applyTunOnKernel enabled=\(enabled) generation=\(generation)")
-        let result = await ApiRequest.updateTun(enable: enabled)
-        guard generation == tunApplyGeneration, !enabled || ExitManager.shared.quitState == .idle else { return false }
+        let result = await ApiRequest.updateTun(enable: enabled, requiresLocalCore: controllerID == nil)
+        guard isCurrent() else { return false }
         if case .mismatch(let actual) = result {
             runtimeState.tunActive = actual
         }
@@ -435,6 +490,12 @@ final class ProxyManager: NSObject {
         // Never override DNS unless the kernel confirms TUN is enabled.
         // On disable, still try to restore DNS even when the kernel is gone.
         guard !enabled || result == .confirmed else { return false }
+        // A remote controller does not own DNS settings on this Mac.
+        if controllerID != nil {
+            guard result == .confirmed else { return false }
+            runtimeState.tunActive = enabled
+            return true
+        }
         // This helper message only controls the system DNS override.
         // Keeping system DNS does not switch off TUN in Mihomo.
         let replaceSystemDNS = enabled && !ConfigManager.keepSystemDNSWithTun
@@ -446,7 +507,7 @@ final class ProxyManager: NSObject {
             Logger.log("UpdateTun DNS override failed: \(error.localizedDescription)", level: .warning)
         }
         // The runtime flag describes the kernel, not whether XPC answered.
-        guard generation == tunApplyGeneration, result == .confirmed else { return false }
+        guard isCurrent(), result == .confirmed else { return false }
         runtimeState.tunActive = enabled
         return true
     }
@@ -490,7 +551,12 @@ final class ProxyManager: NSObject {
     // MARK: - Port Change
 
     func updateProxyPortsIfNeeded(oldConfig: ClashConfig?, newConfig: ClashConfig) async {
-        guard oldConfig?.usedHttpPort != newConfig.usedHttpPort ||
+        guard RemoteControlManager.selectConfig == nil,
+              ConfigManager.shared.currentConfigControllerID == nil,
+              let current = ConfigManager.shared.currentConfig,
+              current.usedHttpPort == newConfig.usedHttpPort,
+              current.usedSocksPort == newConfig.usedSocksPort,
+              oldConfig?.usedHttpPort != newConfig.usedHttpPort ||
                 oldConfig?.usedSocksPort != newConfig.usedSocksPort else { return }
 
         Logger.log("port config updated,new: \(newConfig.usedHttpPort),\(newConfig.usedSocksPort)")
@@ -509,7 +575,7 @@ final class ProxyManager: NSObject {
     // MARK: - Termination
 
     func restoreOwnedProxiesForTermination() async {
-        guard let config = ConfigManager.shared.currentConfig else { return }
+        guard let config = ConfigManager.shared.lastLocalConfig else { return }
         do {
             let savedInfo = try ProxyConfigHelperPropertyList(
                 Settings.disableRestoreProxy ? [:] : (savedProxyInfo ?? [:]))

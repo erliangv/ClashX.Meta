@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "The local controller is marked disconnected. The configuration was not reloaded. Check the log and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地控制器已标记为断开，配置未重载。请查看日志后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機控制器已標記為中斷連線，設定未重新載入。請查看日誌後再試。"
+          }
+        }
+      }
+    },
+    "This subscription is updating. Wait for it to finish before editing it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此订阅正在更新，请等待更新完成后再编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此訂閱正在更新，請等待更新完成後再編輯。"
+          }
+        }
+      }
+    },
     "Keep Connections on Proxy or Profile Changes" : {
       "localizations" : {
         "zh-Hans" : {

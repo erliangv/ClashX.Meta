@@ -17,8 +17,15 @@ final class ConfigReloadManager {
 
     private init() {}
 
+    private var configSyncGeneration: UInt64 = 0
+
     func syncConfig() async {
-        guard let config = await ApiRequest.requestConfig() else { return }
+        configSyncGeneration &+= 1
+        let generation = configSyncGeneration
+        let controller = RemoteControlManager.selectConfig?.uuid
+        guard let config = await ApiRequest.requestConfig(),
+              !Task.isCancelled, generation == configSyncGeneration,
+              RemoteControlManager.selectConfig?.uuid == controller else { return }
         ConfigManager.shared.currentConfig = config
     }
 
@@ -131,9 +138,19 @@ final class ConfigReloadManager {
         diagnoseTunDNS: Bool
     ) async -> ErrorString? {
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
+        // Only the explicit menu action enables reload diagnostics.
+        let isManualLocalReload = diagnoseTunDNS && RemoteControlManager.selectConfig == nil
         await AppDelegate.shared.startProxyCore()
-        guard ConfigManager.shared.kernelState.isOperational,
-              expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
+        guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
+        guard ConfigManager.shared.kernelState.isOperational else {
+            // This branch already declined to reload. Report the blocked
+            // result without guessing whether launchd still has a live core.
+            if isManualLocalReload, !Task.isCancelled, ExitManager.shared.quitState == .idle,
+               RemoteControlManager.selectConfig == nil, ConfigManager.shared.kernelState == .disconnected {
+                return reportLocalReloadUnavailable()
+            }
+            return nil
+        }
 
         let config = configName ?? ConfigManager.selectConfigName
 
@@ -195,6 +212,20 @@ final class ConfigReloadManager {
         }
 
         return nil
+    }
+
+    private func reportLocalReloadUnavailable() -> ErrorString {
+        let message = NSLocalizedString(
+            "The local controller is marked disconnected. The configuration was not reloaded. Check the log and try again.",
+            comment: ""
+        )
+        Logger.log(message, level: .warning)
+        UserNotificationCenter.shared.post(
+            title: NSLocalizedString("Reload Config Fail", comment: ""),
+            info: message,
+            notiOnly: false
+        )
+        return message
     }
 
     static func showLANUpdateWarning(_ warning: String) {

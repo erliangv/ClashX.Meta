@@ -176,14 +176,15 @@ class ApiRequest {
 
     static func requestConfigUpdate(configPath: String) async -> ConfigUpdateResult {
         let placeHolderErrorDesp = "Error occoured, Please try to fix it by restarting ClashX. "
-        let lanParameters: [String: Any]?
-        if RemoteControlManager.selectConfig == nil {
-            guard let parameters = lanSettings(forConfigAt: configPath) else {
-                return .rejected("Unable to read local configuration for LAN settings.")
-            }
-            lanParameters = parameters
-        } else {
-            lanParameters = nil
+        // Every caller passes an absolute path prepared on this Mac.
+        guard RemoteControlManager.selectConfig == nil else {
+            return .rejected(NSLocalizedString(
+                "Select the local controller before reloading a local configuration.",
+                comment: ""
+            ))
+        }
+        guard let lanParameters = lanSettings(forConfigAt: configPath) else {
+            return .rejected("Unable to read local configuration for LAN settings.")
         }
 
         let response = await req(
@@ -191,12 +192,11 @@ class ApiRequest {
                 method: .PUT,
                 parameters: ["Path": configPath],
                 encoding: .json,
-                requiresLocalCore: lanParameters != nil
+                requiresLocalCore: true
             )
             .response
 
         if response.httpResponse?.statusCode == 204 {
-            guard let lanParameters else { return .applied(lanWarning: nil) }
             let lan = await req("/configs", method: .PATCH, parameters: lanParameters, encoding: .json,
                                 requiresLocalCore: true)
                 .validate()
@@ -557,14 +557,15 @@ extension ApiRequest {
         let tun: Tun
     }
 
-    static func updateTun(enable: Bool) async -> TunUpdateResult {
+    static func updateTun(enable: Bool, requiresLocalCore: Bool) async -> TunUpdateResult {
         Logger.log("update tun:\(enable)", level: .debug)
         do {
             _ = try await req(
                 "/configs",
                 method: .PATCH,
                 parameters: ["tun": ["enable": enable]],
-                encoding: .json
+                encoding: .json,
+                requiresLocalCore: requiresLocalCore
             )
             .validate()
             .responseData
@@ -575,7 +576,7 @@ extension ApiRequest {
 
         // Mihomo can return 204 even if creating the TUN interface failed.
         do {
-            let config = try await req("/configs", timeout: .seconds(5))
+            let config = try await req("/configs", requiresLocalCore: requiresLocalCore, timeout: .seconds(5))
                 .validate()
                 .responseDecodable(TunStatus.self)
             guard config.tun.enable == enable else {

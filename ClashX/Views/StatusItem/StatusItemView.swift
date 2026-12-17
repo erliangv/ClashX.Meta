@@ -16,6 +16,7 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
 
     private var upText: String = SpeedUtils.getSpeedString(for: 0)
     private var downText: String = SpeedUtils.getSpeedString(for: 0)
+    private var latestSpeed = (up: 0, down: 0)
     private var showSpeed: Bool = true
     private var hideIconWithSpeed = Settings.hideStatusBarIconWithSpeed
 
@@ -146,6 +147,7 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     func setSpeedVisible(_ show: Bool) {
         guard showSpeed != show else { return }
         showSpeed = show
+        if show { _ = refreshSpeedText() }
         updatePresentation()
     }
 
@@ -171,11 +173,20 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     }
 
     func updateSpeedLabel(up: Int, down: Int) {
-        let upText = SpeedUtils.getSpeedString(for: up)
-        let downText = SpeedUtils.getSpeedString(for: down)
-        guard upText != self.upText || downText != self.downText else { return }
+        guard up != latestSpeed.up || down != latestSpeed.down else { return }
+        // Keep the newest sample (including a disconnect reset), but do not
+        // format it while this view is only drawing the logo.
+        latestSpeed = (up, down)
+        guard showSpeed, refreshSpeedText() else { return }
+        needsDisplay = true
+    }
+
+    private func refreshSpeedText() -> Bool {
+        let upText = SpeedUtils.getSpeedString(for: latestSpeed.up)
+        let downText = SpeedUtils.getSpeedString(for: latestSpeed.down)
+        guard upText != self.upText || downText != self.downText else { return false }
         self.upText = upText
         self.downText = downText
-        if showSpeed { needsDisplay = true }
+        return true
     }
 }

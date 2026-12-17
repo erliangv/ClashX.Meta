@@ -26,6 +26,7 @@ struct ConfigView: View {
 	@State private var hasLoadedConfig = false
 	@State private var isSwitchingMode = false
     @State private var isSettingAllowLAN = false
+    @State private var isSettingTUN = false
 	
 	private let toggleStyle = SwitchToggleStyle()
 	
@@ -183,6 +184,10 @@ struct ConfigView: View {
                     Task { await ProxyManager.shared.setTunEnabled(newValue) }
                 })
                 .toggleStyle(toggleStyle)
+                .onReceive(ProxyManager.shared.$isApplyingUserTunChange) { isPending in
+                    isSettingTUN = isPending
+                }
+                .disabled(isSettingTUN)
                 .onReceive(ProxyManager.shared.$runtimeTunActive) { newRuntimeTunActive in
                     guard hasLoadedConfig, enableTUNDevice != newRuntimeTunActive else { return }
                     enableTUNDevice = newRuntimeTunActive

@@ -100,11 +100,6 @@ enum ApiRequestTransport {
         }
     }
 
-    static func authHeader() -> [String: String] {
-        let secret = ConfigManager.shared.overrideSecret ?? ConfigManager.shared.apiSecret
-        return (!secret.isEmpty) ? ["Authorization": "Bearer \(secret)"] : [:]
-    }
-
     static func apiDate(from string: String) -> Date? {
         if !string.contains("T") {
             // "MM-dd HH:mm:ss"
@@ -151,23 +146,27 @@ enum ApiRequestTransport {
 		requiresLocalCore: Bool = false,
 		timeout: TimeAmount? = nil
 	) async -> Handle {
-		let isCoreRunning = await MainActor.run {
-			ConfigManager.shared.kernelState.isOperational
-		}
+        // Keep the target, URL and credential together across the actor hop.
+        let context = await MainActor.run {
+            let isLocal = RemoteControlManager.selectConfig == nil
+            let config = ConfigManager.shared
+            return (running: config.kernelState.isOperational,
+                    isLocal: isLocal,
+                    baseURL: isLocal ? "http://127.0.0.1:\(config.apiPort)" : ConfigManager.apiUrl,
+                    secret: isLocal ? config.apiSecret : (config.overrideSecret ?? ""),
+                    socket: unixSocketPath)
+        }
 
-		if requiresCoreRunning && !isCoreRunning {
-			return Handle(backend: .failure(RequestError.coreNotRunning), shouldValidate: false, timeout: timeout)
-		}
-
-		let isLocal = RemoteControlManager.selectConfig == nil
-        if requiresLocalCore && !isLocal {
+        if requiresCoreRunning && !context.running {
+            return Handle(backend: .failure(RequestError.coreNotRunning), shouldValidate: false, timeout: timeout)
+        }
+        if requiresLocalCore && !context.isLocal {
             return Handle(backend: .failure(RequestError.localCoreRequired), shouldValidate: false, timeout: timeout)
         }
-		let baseURL = isLocal ? localRequestBaseURL : ConfigManager.apiUrl
 		let socketPath: String?
 
-		if isLocal {
-			guard let path = unixSocketPath, !path.isEmpty else {
+		if context.isLocal {
+			guard let path = context.socket, !path.isEmpty else {
 				return Handle(backend: .failure(RequestError.missingUnixSocketPath), shouldValidate: false, timeout: timeout)
 			}
 			
@@ -185,7 +184,8 @@ enum ApiRequestTransport {
 		}
 
 		guard let clientRequest = buildRequest(
-			baseURL: baseURL,
+			baseURL: context.baseURL,
+			secret: context.secret,
 			url: url,
 			method: method,
 			parameters: parameters,
@@ -307,6 +307,7 @@ enum ApiRequestTransport {
 
     private static func buildRequest(
         baseURL: String,
+        secret: String,
         url: String,
         method: HTTPMethod,
         parameters: [String: Any]?,
@@ -319,7 +320,7 @@ enum ApiRequestTransport {
             guard let socketURL = URL(httpURLWithSocketPath: socketPath, uri: url) else { return nil }
             requestURLString = socketURL.absoluteString
         } else {
-            guard let fullURL = URL(string: ConfigManager.apiUrl + url) else {
+            guard let fullURL = URL(string: baseURL + url) else {
                 return nil
             }
             requestURLString = fullURL.absoluteString
@@ -331,8 +332,8 @@ enum ApiRequestTransport {
 
         guard let _ = try? applyEncoding(to: &clientRequest, parameters: parameters, encoding: encoding) else { return nil }
 
-        authHeader().forEach { key, value in
-            clientRequest.headers.add(name: key, value: value)
+        if !secret.isEmpty {
+            clientRequest.headers.add(name: "Authorization", value: "Bearer \(secret)")
         }
 
         if socketPath != nil {

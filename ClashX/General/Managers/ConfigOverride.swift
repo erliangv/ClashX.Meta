@@ -72,18 +72,43 @@ final class ConfigOverride {
         }
     }
 
+    static func configReadError(_ error: Error) -> ComposeError {
+        if let cocoaError = error as? CocoaError {
+            switch cocoaError.code {
+            case .fileNoSuchFile, .fileReadNoSuchFile: return .missing
+            case .fileReadNoPermission: return .permissionDenied
+            default: break
+            }
+        }
+        let failure = error as NSError
+        if failure.domain == NSPOSIXErrorDomain {
+            switch failure.code {
+            case Int(ENOENT): return .missing
+            case Int(EACCES), Int(EPERM): return .permissionDenied
+            default: break
+            }
+        }
+        return .unreadable
+    }
+
+    /// Probe file access without parsing or loading the whole profile.
+    static func checkConfigReadable(at url: URL) throws {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            // Opening a directory may succeed, but it is not a readable profile.
+            _ = try handle.read(upToCount: 1)
+        } catch {
+            throw configReadError(error)
+        }
+    }
+
     static func readConfigText(at url: URL) throws -> String {
         let data: Data
         do {
             data = try Data(contentsOf: url)
-        } catch let error as CocoaError {
-            switch error.code {
-            case .fileNoSuchFile, .fileReadNoSuchFile: throw ComposeError.missing
-            case .fileReadNoPermission: throw ComposeError.permissionDenied
-            default: throw ComposeError.unreadable
-            }
         } catch {
-            throw ComposeError.unreadable
+            throw configReadError(error)
         }
 
         guard let text = String(data: data, encoding: .utf8) else {

@@ -264,21 +264,34 @@ actor ClashProcess {
 	private func prepareConfigFile() async throws {
         let configName = ConfigManager.savedConfigName
         guard let path = await ApiRequest.findConfigPath(configName: configName) else {
-            throw StartMetaError.configMissing
+            throw StartMetaError.startMetaFailed(ConfigOverride.ComposeError.locationUnavailable.localizedDescription)
         }
 
-        if FileManager.default.isReadableFile(atPath: path) {
+        func profileIsPresentAndReadable(at path: String) throws -> Bool {
+            do {
+                try ConfigOverride.checkConfigReadable(at: URL(fileURLWithPath: path))
+                return true
+            } catch ConfigOverride.ComposeError.missing {
+                return false
+            } catch {
+                // Permission and read errors aren't repaired by fetching a subscription.
+                // The classified error uses a fixed message without the profile path.
+                throw StartMetaError.startMetaFailed(error.localizedDescription)
+            }
+        }
+
+        if try profileIsPresentAndReadable(at: path) {
             ConfigManager.useTemporaryConfig(nil, whileSavedNameIs: configName)
             return
         }
 
-        Logger.log("Selected configuration unavailable: \(configName)")
+        Logger.log("Selected configuration missing")
         if let config = RemoteConfigManager.shared.configs.first(where: { $0.name == configName }) {
             if let error = await RemoteConfigManager.updateConfig(config: config) {
                 Logger.log("Download remote config failed, \(error)")
                 throw StartMetaError.remoteConfigMissing
             }
-            guard FileManager.default.isReadableFile(atPath: path) else {
+            guard try profileIsPresentAndReadable(at: path) else {
                 throw StartMetaError.remoteConfigMissing
             }
             ConfigManager.useTemporaryConfig(nil, whileSavedNameIs: configName)
@@ -287,8 +300,10 @@ actor ClashProcess {
 
         Logger.log("Using the default configuration for this session")
         await ConfigFileManager.copySampleConfigIfNeed()
-        guard let fallbackPath = await ApiRequest.findConfigPath(configName: "config"),
-              FileManager.default.isReadableFile(atPath: fallbackPath) else {
+        guard let fallbackPath = await ApiRequest.findConfigPath(configName: "config") else {
+            throw StartMetaError.startMetaFailed(ConfigOverride.ComposeError.locationUnavailable.localizedDescription)
+        }
+        guard try profileIsPresentAndReadable(at: fallbackPath) else {
             throw StartMetaError.configMissing
         }
         ConfigManager.useTemporaryConfig("config", whileSavedNameIs: configName)

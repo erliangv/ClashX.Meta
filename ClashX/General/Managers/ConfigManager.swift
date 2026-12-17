@@ -42,12 +42,21 @@ class ConfigManager {
 
     let kernelStateRelay = BehaviorRelay<KernelState>(value: .stopped)
 
+    // The dashboard can be showing a remote profile while the OS proxy is
+    // still owned by our local core. Remember which controller supplied it.
+    private(set) var currentConfigControllerID: String?
+    private(set) var lastLocalConfig: ClashConfig?
+
     var currentConfig: ClashConfig? {
         get {
             return currentConfigRelay.value
         }
 
         set {
+            currentConfigControllerID = RemoteControlManager.selectConfig?.uuid
+            if currentConfigControllerID == nil, let newValue {
+                lastLocalConfig = newValue
+            }
             currentConfigRelay.accept(newValue)
         }
     }

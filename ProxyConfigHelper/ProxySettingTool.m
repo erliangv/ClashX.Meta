@@ -273,9 +273,19 @@
         return NO;
     }
 
+    // Commit and apply otherwise acquire a blocking preferences lock implicitly.
+    // A busy writer must not hold the helper's main actor or stage any changes.
+    if (!SCPreferencesLock(ref, false)) {
+        const int status = SCError();
+        NSLog(@"Could not lock system proxy preferences (SCError %d).", status);
+        CFRelease(ref);
+        return NO;
+    }
+
+    SCPreferencesSynchronize(ref);
     // Never apply partially staged changes, or report a commit/apply failure as success.
     BOOL succeeded = callback(ref) && SCPreferencesCommitChanges(ref) && SCPreferencesApplyChanges(ref);
-    SCPreferencesSynchronize(ref);
+    SCPreferencesUnlock(ref);
     CFRelease(ref);
     return succeeded;
 }

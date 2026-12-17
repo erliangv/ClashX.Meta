@@ -182,6 +182,15 @@ extension RemoteConfigViewController {
                 NSAlert.alert(with: NSLocalizedString("The remote config name is duplicated", comment: ""))
                 return
             }
+            // An in-progress download owns these fields until it finishes. Otherwise the
+            // old response can be decoded or saved with the edited subscription settings.
+            guard !existed.updating else {
+                NSAlert.alert(with: NSLocalizedString(
+                    "This subscription is updating. Wait for it to finish before editing it.",
+                    comment: ""
+                ))
+                return
+            }
             existed.url = configUrl
             existed.ageSecretKey = ageSecretKey
             existed.userAgent = userAgent
