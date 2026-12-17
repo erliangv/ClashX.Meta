@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Check TUN DNS settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查 TUN 的 DNS 设置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請檢查 TUN 的 DNS 設定"
+          }
+        }
+      }
+    },
+    "The profile intercepts port 53 DNS requests in TUN, but Mihomo DNS is disabled. Intercepted requests can fail." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配置会拦截进入 TUN 的 53 端口 DNS 请求，但 Mihomo 的内置 DNS 已关闭，被拦截的请求可能失败。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此設定會攔截進入 TUN 的 53 連接埠 DNS 請求，但 Mihomo 的內建 DNS 已關閉，被攔截的請求可能失敗。"
+          }
+        }
+      }
+    },
     "" : {
       "localizations" : {
         "zh-Hans" : {

@@ -3,6 +3,7 @@
 //  ClashX
 //
 
+import Darwin
 import Foundation
 import Yams
 
@@ -91,7 +92,16 @@ final class ConfigOverride {
         return text
     }
 
+    struct ComposedConfig {
+        let path: String
+        let hasTunDNSConflict: Bool
+    }
+
     func composeConfig(configName: String) async throws -> String {
+        try await composeConfig(configName: configName, diagnoseTunDNS: false).path
+    }
+
+    func composeConfig(configName: String, diagnoseTunDNS: Bool) async throws -> ComposedConfig {
         guard let configPath = await ApiRequest.findConfigPath(configName: configName) else {
             throw ComposeError.locationUnavailable
         }
@@ -104,7 +114,7 @@ final class ConfigOverride {
               let path = RemoteConfigManager.createCacheConfig(string: result) else {
             throw ComposeError.cacheUnavailable
         }
-        return path
+        return ComposedConfig(path: path, hasTunDNSConflict: diagnoseTunDNS && Self.hasTunDNSConflict(yaml))
     }
 
     @MainActor
@@ -208,6 +218,42 @@ final class ConfigOverride {
                 "dns-hijack": hijack,
             ]
         }
+    }
+
+    static func hasTunDNSConflict(_ yaml: Node) -> Bool {
+        guard yaml.mapping != nil, yaml["<<"] == nil,
+              let tun = yaml["tun"], tun.mapping != nil, tun["<<"] == nil,
+              tun["enable"]?.bool == true else { return false }
+
+        if let dns = yaml["dns"], dns.null == nil {
+            guard dns.mapping != nil, dns["<<"] == nil else { return false }
+            // The kernel's DNS service defaults off; skip unrecognized explicit values.
+            if let enabled = dns["enable"], enabled.bool != false { return false }
+        }
+
+        return tun["dns-hijack"]?.array().contains { entry in
+            guard let endpoint = entry.string else { return false }
+            return isUnspecifiedDNSHijack(endpoint)
+        } ?? false
+    }
+
+    private static func isUnspecifiedDNSHijack(_ endpoint: String) -> Bool {
+        let addressPort = endpoint.range(of: "://").map { String(endpoint[$0.upperBound...]) } ?? endpoint
+        guard let colon = addressPort.lastIndex(of: ":") else { return false }
+        let port = addressPort[addressPort.index(after: colon)...]
+        guard !port.isEmpty, port.utf8.allSatisfy({ (48...57).contains($0) }),
+              UInt16(port) != nil else { return false }
+
+        let host = addressPort[..<colon]
+        if host == "any" || host == "0.0.0.0" { return true }
+        guard host.first == "[", host.last == "]" else { return false }
+        let ipv6Address = String(host.dropFirst().dropLast())
+        guard !ipv6Address.utf8.contains(0) else { return false }
+        var ipv6 = in6_addr()
+        // Mihomo checks IsUnspecified independently of the configured port and
+        // sends every port-53 packet that enters TUN to its internal DNS service.
+        return inet_pton(AF_INET6, ipv6Address, &ipv6) == 1 &&
+            withUnsafeBytes(of: &ipv6) { $0.allSatisfy { $0 == 0 } }
     }
 
     private func readFileString(_ path: String) -> String? {

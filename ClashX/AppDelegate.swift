@@ -679,7 +679,7 @@ extension AppDelegate {
 
     @IBAction func actionUpdateConfig(_ sender: AnyObject) {
         Task {
-            await ConfigReloadManager.shared.updateConfig()
+            await ConfigReloadManager.shared.updateConfig(diagnoseTunDNS: true)
         }
     }
 

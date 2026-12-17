@@ -57,13 +57,15 @@ final class ConfigReloadManager {
     func updateConfig(
         configName: String? = nil,
         showNotification: Bool = true,
-        onlyIfSelected expectedConfig: String? = nil
+        onlyIfSelected expectedConfig: String? = nil,
+        diagnoseTunDNS: Bool = false
     ) async -> ErrorString? {
         await enqueueConfigOperation {
             await self.applyConfigUpdate(
                 configName: configName,
                 showNotification: showNotification,
-                expectedConfig: expectedConfig
+                expectedConfig: expectedConfig,
+                diagnoseTunDNS: diagnoseTunDNS
             )
         }
     }
@@ -125,7 +127,8 @@ final class ConfigReloadManager {
     private func applyConfigUpdate(
         configName: String?,
         showNotification: Bool,
-        expectedConfig: String?
+        expectedConfig: String?,
+        diagnoseTunDNS: Bool
     ) async -> ErrorString? {
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         await AppDelegate.shared.startProxyCore()
@@ -136,9 +139,12 @@ final class ConfigReloadManager {
 
         ClashProxy.cleanCache()
 
-        let composedPath: String
+        let composed: ConfigOverride.ComposedConfig
         do {
-            composedPath = try await ConfigOverride.shared.composeConfig(configName: config)
+            composed = try await ConfigOverride.shared.composeConfig(
+                configName: config,
+                diagnoseTunDNS: diagnoseTunDNS && RemoteControlManager.selectConfig == nil
+            )
         } catch is CancellationError {
             return nil
         } catch {
@@ -150,7 +156,7 @@ final class ConfigReloadManager {
 
         // A background update must not reload a different profile chosen during I/O.
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
-        let outcome = await ApiRequest.requestConfigUpdate(configPath: composedPath)
+        let outcome = await ApiRequest.requestConfigUpdate(configPath: composed.path)
         guard case .applied(let lanWarning) = outcome else {
             let error = outcome.diagnostic ?? "Config reload failed"
             UpdateConfigAction.showError(text: error, configName: config)
@@ -163,8 +169,24 @@ final class ConfigReloadManager {
 
         await handleClashConfigUpdated()
 
+        let tunDNSWarning: String? = if composed.hasTunDNSConflict, RemoteControlManager.selectConfig == nil {
+            NSLocalizedString(
+                "The profile intercepts port 53 DNS requests in TUN, but Mihomo DNS is disabled. Intercepted requests can fail.",
+                comment: ""
+            )
+        } else {
+            nil
+        }
+        if let tunDNSWarning {
+            Logger.log(tunDNSWarning, level: .warning)
+        }
         if let lanWarning {
             Self.showLANUpdateWarning(lanWarning)
+        } else if let tunDNSWarning {
+            UserNotificationCenter.shared.post(
+                title: NSLocalizedString("Check TUN DNS settings", comment: ""),
+                info: tunDNSWarning
+            )
         } else if showNotification {
             UserNotificationCenter.shared.post(
                 title: NSLocalizedString("Reload Config Succeed", comment: ""),
