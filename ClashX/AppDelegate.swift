@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem!
     @MainActor private var isSwitchingProxyMode = false
     @MainActor private var configMenuGeneration: UInt64 = 0
+    @MainActor private var statusMenuInitialized = false
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -88,7 +89,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem = statusItemView.statusItem
             statusMenu.delegate = self
             setupStatusMenuItemData()
-            
+            // Helper authorization and core setup can suspend here. Keep
+            // Settings, Logs and Quit reachable while they are pending.
+            statusItem.menu = statusMenu
+
             await self.postFinishLaunching()
         }
     }
@@ -97,7 +101,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func postFinishLaunching() async {
         Logger.log("postFinishLaunching")
         defer {
-            statusItem.menu = statusMenu
+            statusMenuInitialized = true
             Task { @MainActor in
                 try? await Task.sleep(seconds: 8)
                 self.checkMenuIconVisable()
@@ -817,6 +821,14 @@ extension AppDelegate: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if !statusMenuInitialized {
+            switch menuItem.action {
+            case #selector(actionMoreSetting(_:)), #selector(actionShowLog(_:)), #selector(actionQuit(_:)):
+                return true
+            default:
+                return false
+            }
+        }
         switch menuItem.action {
         case #selector(toggleAutomaticAppUpdateChecks(_:)):
             guard let updater = updaterController?.updater else { return false }
