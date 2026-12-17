@@ -97,21 +97,8 @@ class ClashMetaConfig: NSObject {
                 secret = s
             }
 
-            if let port = yaml[keys.mixedPort.rawValue] as? Int {
-                mixedPort = port
-            } else {
-                if let p = yaml[keys.port.rawValue] as? Int {
-                    port = p
-                }
-                if let sp = yaml[keys.socksPort.rawValue] as? Int {
-                    socksPort = sp
-                }
-            }
+            loadProxyPorts(yaml)
 
-            if port == nil && mixedPort == nil {
-                mixedPort = 7890
-            }
-			
 			if let urls = yaml[keys.geoxUrl.rawValue] as? [String: String] {
 				geoxUrl = urls
 			}
@@ -120,6 +107,16 @@ class ClashMetaConfig: NSObject {
 				geodataMode = mode
 			}
 				
+        }
+
+        mutating func loadProxyPorts(_ yaml: [String: Any]) {
+            // Zero explicitly disables a listener; it must not hide another configured port.
+            port = yaml[CodingKeys.port.rawValue] as? Int
+            socksPort = yaml[CodingKeys.socksPort.rawValue] as? Int
+            mixedPort = yaml[CodingKeys.mixedPort.rawValue] as? Int
+            if port == nil && socksPort == nil && mixedPort == nil {
+                mixedPort = 7890
+            }
         }
 
         mutating func updatePorts(_ usedPorts: String) {
