@@ -314,7 +314,7 @@ class ApiRequest {
             let data = try await req(
                 "/proxies/\(proxyName.encoded)/delay",
                 method: .GET,
-                parameters: ["timeout": 2500, "url": ConfigManager.shared.benchMarkUrl]
+                parameters: ["timeout": 2500, "url": Settings.benchMarkUrl]
             )
             .validate()
             .responseData
@@ -329,7 +329,7 @@ class ApiRequest {
             return try await req(
                 "/group/\(groupName.encoded)/delay",
                 method: .GET,
-                parameters: ["timeout": 2500, "url": ConfigManager.shared.benchMarkUrl]
+                parameters: ["timeout": 2500, "url": Settings.benchMarkUrl]
             )
             .validate()
             .responseDecodable([String: Int].self)

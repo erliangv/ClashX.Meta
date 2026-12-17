@@ -131,7 +131,7 @@ class DBProxy: ObservableObject {
 	}
 	
 	static func delayColor(_ delay: Int) -> Color {
-		let httpsTest = ConfigManager.shared.benchMarkUrl.hasPrefix("https://")
+		let httpsTest = URL(string: Settings.benchMarkUrl)?.scheme?.lowercased() == "https"
 		let good = httpsTest ? 800 : 200
 		let normal = httpsTest ? 1500 : 500
 		

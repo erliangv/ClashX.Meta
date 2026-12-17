@@ -140,12 +140,6 @@ class ConfigManager {
         return showNetSpeedIndicatorRelay.map { $0 as Bool? }
     }
 
-    var benchMarkUrl: String = UserDefaults.standard.string(forKey: "benchMarkUrl") ?? "http://cp.cloudflare.com/generate_204" {
-        didSet {
-            UserDefaults.standard.set(benchMarkUrl, forKey: "benchMarkUrl")
-        }
-    }
-
     static var apiUrl: String {
         if let override = shared.overrideApiURL {
             return override.absoluteString
