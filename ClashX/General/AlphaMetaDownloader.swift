@@ -6,6 +6,7 @@
 //
 
 import Cocoa
+import Darwin
 import CryptoKit
 import AsyncHTTPClient
 import SwiftyJSON
@@ -195,20 +196,28 @@ class AlphaMetaDownloader: NSObject {
 			throw AlphaMetaError.unknownError
 		}
 
-		try fm.createDirectory(at: helperURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: nil)
+        let directory = helperURL.deletingLastPathComponent()
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
 
-		let cachePath = Paths.tempPath().appending("/\(UUID().uuidString).newcore")
-		try gzData.gunzipped().write(to: .init(fileURLWithPath: cachePath))
-		
-		Logger.log("save alpha core in \(cachePath)")
+        // Stage on the same filesystem so renaming is atomic. Never unlink
+        // the working core first, even if verification or installation fails.
+        let stagedURL = directory.appendingPathComponent(".\(UUID().uuidString).newcore")
+        defer { try? fm.removeItem(at: stagedURL) }
+        try gzData.gunzipped().write(to: stagedURL, options: .withoutOverwriting)
 
-		guard let version = ClashProcess.verifyCoreFile(cachePath)?.version else {
-			throw AlphaMetaError.verifyDownloadedCoreFailed
-		}
+        guard let version = ClashProcess.verifyCoreFile(stagedURL.path)?.version else {
+            throw AlphaMetaError.verifyDownloadedCoreFailed
+        }
 
-		try? fm.removeItem(at: helperURL)
-		try fm.moveItem(atPath: cachePath, toPath: helperURL.path)
-
+        try stagedURL.withUnsafeFileSystemRepresentation { source in
+            try helperURL.withUnsafeFileSystemRepresentation { destination in
+                guard let source, let destination else { throw POSIXError(.EINVAL) }
+                guard Darwin.rename(source, destination) == 0 else {
+                    let code = errno
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                }
+            }
+        }
 		return version
 	}
 }
