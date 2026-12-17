@@ -194,6 +194,19 @@ enum ProxyConfigHelperMessages {
 		let filterInterface: Bool
 	}
 
+	// A distinct message kind prevents an older helper from treating this as
+	// an unconditional restore or disable request.
+	struct RestoreOwnedProxyOnExit: ProxyConfigHelperXPCMessage {
+		static let kind = "restoreOwnedProxyOnExit"
+		typealias Response = String?
+
+		let currentPort: Int
+		let socksPort: Int
+		let info: ProxyConfigHelperPropertyList
+		let filterInterface: Bool
+		let ignoreList: [String]
+	}
+
 	struct GetCurrentProxySetting: ProxyConfigHelperXPCMessage {
 		static let kind = "getCurrentProxySetting"
 		typealias Response = ProxyConfigHelperPropertyList

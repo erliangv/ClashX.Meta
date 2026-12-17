@@ -58,18 +58,13 @@ final class ExitManager {
 
         ApiRequest.shared.prepareForTermination()
 
-        // Compute cleanup decision BEFORE launching stopTask.
-        // Reading runtimeState.systemProxyActive here is safe: stopMetaAndDisableTun
-        // only stops the Meta process and disables TUN, it does NOT touch the system
-        // proxy. NetworkChangeNotifier probes are live reads; stopTask doesn't affect
-        // their result either.
-        let decision = proxyCleanupDecision()
+        let shouldCleanProxy = needsProxyCleanup()
 
         async let stopTask = stopMetaAndDisableTun(timeout: shouldForce ? forceTimeout : normalTimeout)
 
         removeTempFiles()
 
-        guard decision.shouldClean else {
+        guard shouldCleanProxy else {
             _ = await stopTask
             Logger.log("ClashX quit without clean waiting")
             quitState = .done
@@ -82,7 +77,7 @@ final class ExitManager {
         _ = await stopTask
         Logger.log("ClashX quit wait for clean up")
 
-        let finished = await performProxyCleanup(forceDisable: decision.force, timeout: shouldForce ? forceTimeout : normalTimeout)
+        let finished = await performProxyCleanup(timeout: shouldForce ? forceTimeout : normalTimeout)
         if finished {
             Logger.log("ClashX quit after clean up finish")
         } else {
@@ -135,22 +130,10 @@ final class ExitManager {
         try? FileManager.default.removeItem(atPath: Paths.localConfigPath(for: kSafeConfigName))
     }
 
-    /// Determines whether system-proxy cleanup is needed on exit and whether to force-disable.
-    ///
-    /// - `shouldClean`: true if the system proxy is currently active OR if any network
-    ///   interface has ClashX-bound proxy (proactively cleanup stale state).
-    /// - `force`: true when the proxy was last modified by another app (takeover case).
-    ///   When `force == true`, cleanup uses DisableProxy (clear all proxy) rather than
-    ///   RestoreProxy (which would replay a saved proxy snapshot that wasn't ours to restore).
-    private func proxyCleanupDecision() -> (shouldClean: Bool, force: Bool) {
-        let state = ProxyManager.shared.runtimeState
-        let shouldClean =
-            state.systemProxyActive ||
+    private func needsProxyCleanup() -> Bool {
+        ProxyManager.shared.runtimeState.systemProxyActive ||
             NetworkChangeNotifier.isCurrentSystemSetToClash(looser: true) ||
             NetworkChangeNotifier.hasInterfaceProxySetToClash()
-
-        let force = state.systemProxySetByOther
-        return (shouldClean, force)
     }
 
     private func prepareForTerminationWait() {
@@ -160,9 +143,9 @@ final class ExitManager {
         AppDelegate.shared.disposeBag = DisposeBag()
     }
 
-    private func performProxyCleanup(forceDisable: Bool, timeout: TimeInterval) async -> Bool {
+    private func performProxyCleanup(timeout: TimeInterval) async -> Bool {
         await Self.waitForCleanup(timeout: timeout) {
-            await ProxyManager.shared.disableAllProxiesForTermination(force: forceDisable)
+            await ProxyManager.shared.restoreOwnedProxiesForTermination()
         }
     }
 

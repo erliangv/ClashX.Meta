@@ -151,6 +151,10 @@ private extension ProxyConfigHelper {
 			try await restoreProxy(message)
 		}
 
+		store.register(ProxyConfigHelperMessages.RestoreOwnedProxyOnExit.self) { [unowned self] message in
+			try await restoreOwnedProxyOnExit(message)
+		}
+
 		store.register(ProxyConfigHelperMessages.GetCurrentProxySetting.self) { [unowned self] _ in
 			try await currentProxySetting()
 		}
@@ -197,6 +201,20 @@ private extension ProxyConfigHelper {
 		                        currentSocksPort: Int32(message.socksPort),
 		                        filterInterface: message.filterInterface)
 		return restored ? nil : "Could not restore system proxy settings."
+	}
+
+	@MainActor
+	func restoreOwnedProxyOnExit(_ message: ProxyConfigHelperMessages.RestoreOwnedProxyOnExit) throws -> String? {
+		guard (0...65535).contains(message.currentPort),
+		      (0...65535).contains(message.socksPort),
+		      message.currentPort > 0 || message.socksPort > 0 else { return "Invalid proxy ports." }
+		let info = try message.info.dictionary()
+		let restored = ProxySettingTool().restoreOwnedProxy(onExit: info,
+		                        port: Int32(message.currentPort),
+		                        socksPort: Int32(message.socksPort),
+		                        filterInterface: message.filterInterface,
+		                        ignoreList: message.ignoreList)
+		return restored ? nil : "Could not restore system proxy settings on exit."
 	}
 
 	@MainActor

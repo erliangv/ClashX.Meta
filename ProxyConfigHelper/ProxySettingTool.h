@@ -23,6 +23,11 @@ NS_ASSUME_NONNULL_BEGIN
                 currentPort:(int)port
            currentSocksPort:(int)socksPort
             filterInterface:(BOOL)filterInterface;
+- (BOOL)restoreOwnedProxyOnExit:(NSDictionary *)savedInfo
+                          port:(int)port
+                     socksPort:(int)socksPort
+               filterInterface:(BOOL)filterInterface
+                    ignoreList:(NSArray<NSString *> *)ignoreList;
 + (NSMutableDictionary<NSString *,NSDictionary *> *)currentProxySettings;
 
 @end

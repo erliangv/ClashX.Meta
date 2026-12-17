@@ -452,8 +452,24 @@ final class ProxyManager: NSObject {
 
     // MARK: - Termination
 
-    func disableAllProxiesForTermination(force: Bool) async {
-        _ = await disableSystemProxy(force: force)
+    func restoreOwnedProxiesForTermination() async {
+        guard let config = ConfigManager.shared.currentConfig else { return }
+        do {
+            let savedInfo = try ProxyConfigHelperPropertyList(
+                Settings.disableRestoreProxy ? [:] : (savedProxyInfo ?? [:]))
+            let message = ProxyConfigHelperMessages.RestoreOwnedProxyOnExit(
+                currentPort: config.usedHttpPort,
+                socksPort: config.usedSocksPort,
+                info: savedInfo,
+                filterInterface: Settings.filterInterface,
+                ignoreList: Settings.proxyIgnoreList)
+            if let error = try await PrivilegedHelperManager.shared.request(message) {
+                Logger.log("restoreOwnedProxiesForTermination failed: \(error)", level: .error)
+            }
+        } catch {
+            // Never fall back to unconditional disabling, including on older helpers.
+            Logger.log("restoreOwnedProxiesForTermination failed: \(error)", level: .error)
+        }
     }
 
     // MARK: - Private

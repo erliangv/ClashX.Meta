@@ -75,21 +75,7 @@
             
             // A saved profile can legitimately enable only one proxy protocol.
             // Discard it only if it is this same ClashX configuration.
-            BOOL shouldIgnoreAndReset =
-            (port > 0 || socksPort > 0) &&
-            [self proxySetting:proxySetting matchesPort:port
-                        enableKey:kCFNetworkProxiesHTTPEnable
-                          hostKey:kCFNetworkProxiesHTTPProxy
-                          portKey:kCFNetworkProxiesHTTPPort] &&
-            [self proxySetting:proxySetting matchesPort:port
-                        enableKey:kCFNetworkProxiesHTTPSEnable
-                          hostKey:kCFNetworkProxiesHTTPSProxy
-                          portKey:kCFNetworkProxiesHTTPSPort] &&
-            [self proxySetting:proxySetting matchesPort:socksPort
-                        enableKey:kCFNetworkProxiesSOCKSEnable
-                          hostKey:kCFNetworkProxiesSOCKSProxy
-                          portKey:kCFNetworkProxiesSOCKSPort] &&
-            ![proxySetting[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigEnable] boolValue];
+            BOOL shouldIgnoreAndReset = [self proxySetting:proxySetting hasClashProxyPorts:port socksPort:socksPort];
 
             if (shouldIgnoreAndReset) {
                 staged = [self disableProxySetting:ref interface:key] && staged;
@@ -101,6 +87,47 @@
         }];
         return staged && hasService;
     }];
+}
+
+- (BOOL)restoreOwnedProxyOnExit:(NSDictionary *)savedInfo
+                          port:(int)port
+                     socksPort:(int)socksPort
+               filterInterface:(BOOL)filterInterface
+                    ignoreList:(NSArray<NSString *> *)ignoreList {
+    if (port <= 0 && socksPort <= 0) { return NO; }
+
+    NSDictionary *expected = [self getProxySetting:YES port:port socksPort:socksPort pac:nil ignoreList:ignoreList];
+    SCPreferencesRef ref = SCPreferencesCreateWithAuthorization(nil, CFSTR("com.metacubex.ClashX.ProxyConfigHelper.config"), nil, self.authRef);
+    if (!ref) { return NO; }
+
+    // Check ownership and stage changes under the same preferences lock.
+    // If the settings cannot be locked, leave the other app's proxy alone.
+    if (!SCPreferencesLock(ref, false)) {
+        CFRelease(ref);
+        return NO;
+    }
+
+    SCPreferencesSynchronize(ref);
+    __block BOOL changed = NO;
+    __block BOOL staged = YES;
+    [ProxySettingTool getDiviceListWithPrefRef:ref filterInterface:filterInterface devices:^(NSString *key, NSDictionary *dict) {
+        NSDictionary *current = dict[(__bridge NSString *)kSCEntNetProxies];
+        if (![expected isEqual:current]) { return; }
+
+        NSDictionary *saved = savedInfo[key];
+        if ([saved isKindOfClass:[NSDictionary class]] &&
+            ![self proxySetting:saved hasClashProxyPorts:port socksPort:socksPort]) {
+            staged = [self setProxyConfig:ref interface:key proxySetting:saved] && staged;
+        } else {
+            staged = [self disableProxySetting:ref interface:key] && staged;
+        }
+        changed = YES;
+    }];
+
+    BOOL succeeded = !changed || (staged && SCPreferencesCommitChanges(ref) && SCPreferencesApplyChanges(ref));
+    SCPreferencesUnlock(ref);
+    CFRelease(ref);
+    return succeeded;
 }
 
 + (NSMutableDictionary<NSString *,NSDictionary *> *)currentProxySettings {
@@ -129,6 +156,23 @@
     return enabled &&
            [settings[(__bridge NSString *)hostKey] isEqual:@"127.0.0.1"] &&
            [settings[(__bridge NSString *)portKey] intValue] == port;
+}
+
+- (BOOL)proxySetting:(NSDictionary *)settings hasClashProxyPorts:(int)port socksPort:(int)socksPort {
+    return (port > 0 || socksPort > 0) &&
+    [self proxySetting:settings matchesPort:port
+        enableKey:kCFNetworkProxiesHTTPEnable
+          hostKey:kCFNetworkProxiesHTTPProxy
+          portKey:kCFNetworkProxiesHTTPPort] &&
+    [self proxySetting:settings matchesPort:port
+        enableKey:kCFNetworkProxiesHTTPSEnable
+          hostKey:kCFNetworkProxiesHTTPSProxy
+          portKey:kCFNetworkProxiesHTTPSPort] &&
+    [self proxySetting:settings matchesPort:socksPort
+        enableKey:kCFNetworkProxiesSOCKSEnable
+          hostKey:kCFNetworkProxiesSOCKSProxy
+          portKey:kCFNetworkProxiesSOCKSPort] &&
+    ![settings[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigEnable] boolValue];
 }
 
 - (NSDictionary *)getProxySetting:(BOOL)enable port:(int) port
