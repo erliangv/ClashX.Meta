@@ -32,7 +32,7 @@ private actor ICloudFileSystem {
     }
 
     func ensureDefaultConfigIfNeeded(sampleConfigPath: String, defaultConfigPath: String) -> Bool {
-        guard let documentsURL = getDocumentsURL() else {
+        guard !Task.isCancelled, let documentsURL = getDocumentsURL(), !Task.isCancelled else {
             return false
         }
 
@@ -82,35 +82,46 @@ private enum ICloudConfigBootstrap {
 
 class ICloudManager {
     static let shared = ICloudManager()
-    private var metaQuery: NSMetadataQuery?
-    private var enableMenuItem: NSMenuItem?
     private let fileSystem = ICloudFileSystem()
-    private(set) var icloudAvailable = false {
-        didSet { useICloudRelay.accept(userEnableiCloud && icloudAvailable) }
+    @MainActor private var validationTask: Task<Void, Never>?
+    @MainActor private(set) var icloudAvailable = false {
+        didSet { publishAvailability() }
     }
-
-    private var disposeBag = DisposeBag()
 
     let useICloudRelay = BehaviorRelay<Bool>(value: false)
 
+    @MainActor
     var userEnableiCloud: Bool = UserDefaults.standard.bool(forKey: "kUserEnableiCloud") {
         didSet {
             UserDefaults.standard.set(userEnableiCloud, forKey: "kUserEnableiCloud")
-            useICloudRelay.accept(userEnableiCloud && icloudAvailable)
+            refreshAvailability()
         }
     }
 
+    @MainActor
     func setup() {
         addNotification()
-        useICloudRelay.distinctUntilChanged().filter { $0 }.subscribe {
-            [weak self] _ in
-            Task { @MainActor in
-                await self?.checkiCloud()
-            }
-        }.disposed(by: disposeBag)
+        refreshAvailability()
+    }
 
+    @MainActor
+    private func publishAvailability() {
+        let enabled = userEnableiCloud && icloudAvailable
+        if useICloudRelay.value != enabled {
+            useICloudRelay.accept(enabled)
+        }
+    }
+
+    @MainActor
+    private func refreshAvailability() {
+        // The result from an earlier toggle or account must not change the current state.
+        validationTask?.cancel()
+        validationTask = nil
         icloudAvailable = isICloudAvailable()
-        useICloudRelay.accept(userEnableiCloud && icloudAvailable)
+        guard userEnableiCloud, icloudAvailable else { return }
+        validationTask = Task { [weak self] in
+            await self?.checkiCloud()
+        }
     }
 
     func getConfigFilesList() async -> [String] {
@@ -119,14 +130,16 @@ class ICloudManager {
 
     @MainActor
     private func checkiCloud() async {
-        guard let sampleConfigPath = Bundle.main.path(forResource: "sampleConfig", ofType: "yaml") else {
+        guard !Task.isCancelled,
+              let sampleConfigPath = Bundle.main.path(forResource: "sampleConfig", ofType: "yaml") else {
             return
         }
 
-        guard await fileSystem.ensureDefaultConfigIfNeeded(sampleConfigPath: sampleConfigPath, defaultConfigPath: kDefaultConfigFilePath) else {
-            self.icloudAvailable = false
-            return
-        }
+        let prepared = await fileSystem.ensureDefaultConfigIfNeeded(
+            sampleConfigPath: sampleConfigPath, defaultConfigPath: kDefaultConfigFilePath
+        )
+        guard !Task.isCancelled else { return }
+        if !prepared { icloudAvailable = false }
     }
 
     private func isICloudAvailable() -> Bool {
@@ -142,6 +155,8 @@ class ICloudManager {
     }
 
     @objc func iCloudAccountAvailabilityChanged() {
-        icloudAvailable = isICloudAvailable()
+        Task { @MainActor [weak self] in
+            self?.refreshAvailability()
+        }
     }
 }
