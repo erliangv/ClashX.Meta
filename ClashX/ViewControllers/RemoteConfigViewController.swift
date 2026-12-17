@@ -247,6 +247,20 @@ class RemoteConfigAddView: NSView, NibLoadable {
     @IBOutlet var ageSecretTextField: NSTextField!
     @IBOutlet var userAgentTextField: NSTextField!
     
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+        // Accessory views in this modal can miss the main Edit menu shortcut.
+        // Route ordinary Command-V directly to the active URL field editor only.
+        if event.type == .keyDown, event.modifierFlags.intersection(modifiers) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           let editor = urlTextField?.currentEditor() as? NSTextView,
+           window?.firstResponder === editor {
+            editor.paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     func getUrlString() -> String {
         urlTextField.stringValue
     }
