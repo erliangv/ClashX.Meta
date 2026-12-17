@@ -25,6 +25,7 @@ struct ConfigView: View {
 	
 	@State private var hasLoadedConfig = false
 	@State private var isSwitchingMode = false
+    @State private var isSettingAllowLAN = false
 	
 	private let toggleStyle = SwitchToggleStyle()
 	
@@ -233,14 +234,19 @@ struct ConfigView: View {
 		], alignment: .leading) {
 			
 			ConfigItemView(name: "Allow LAN") {
-                Toggle("", isOn: userToggle($allowLAN) { newValue in
-                    ConfigOverride.shared.allowLan = newValue
-                    Task {
-                        await ApiRequest.updateAllowLan(allow: newValue)
+                Toggle("", isOn: Binding(get: { allowLAN }, set: { newValue in
+                    guard hasLoadedConfig, allowLAN != newValue, !isSettingAllowLAN else { return }
+                    isSettingAllowLAN = true
+                    Task { @MainActor in
+                        defer { isSettingAllowLAN = false }
+                        if await ConfigReloadManager.shared.setAllowLan(newValue) {
+                            allowLAN = newValue
+                        }
                         await refreshConfig()
                     }
-                })
+                }))
                 .toggleStyle(toggleStyle)
+                .disabled(isSettingAllowLAN)
 			}
 			
 			ConfigItemView(name: "Sniffer") {

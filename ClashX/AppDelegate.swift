@@ -20,6 +20,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private var configMenuGeneration: UInt64 = 0
     @MainActor private var statusMenuInitialized = false
     @MainActor private var systemProxyMenuUpdateInFlight = false
+    @MainActor private var allowLanMenuUpdateInFlight = false
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -515,12 +516,16 @@ extension AppDelegate {
     }
 
     @IBAction func actionAllowFromLan(_ sender: NSMenuItem) {
-        let allow = sender.state != .on
-        ConfigOverride.shared.allowLan = allow
-        Task {
-            await ApiRequest.updateAllowLan(allow: allow)
-            await ConfigReloadManager.shared.syncConfig()
-            sender.state = allow ? .on : .off
+        Task { @MainActor in
+            guard !allowLanMenuUpdateInFlight else { return }
+            allowLanMenuUpdateInFlight = true
+            sender.isEnabled = false
+            defer {
+                allowLanMenuUpdateInFlight = false
+                sender.isEnabled = true
+            }
+            let requested = sender.state != .on
+            _ = await ConfigReloadManager.shared.setAllowLan(requested)
         }
     }
 
@@ -850,6 +855,8 @@ extension AppDelegate: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(actionSetSystemProxy(_:)):
             return !systemProxyMenuUpdateInFlight
+        case #selector(actionAllowFromLan(_:)):
+            return !allowLanMenuUpdateInFlight
         case #selector(toggleAutomaticAppUpdateChecks(_:)):
             guard let updater = updaterController?.updater else { return false }
             menuItem.state = updater.automaticallyChecksForUpdates ? .on : .off

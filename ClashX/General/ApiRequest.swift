@@ -285,20 +285,20 @@ class ApiRequest {
         return proxyInfo.proxiesMap["GLOBAL"]?.all ?? []
     }
 
-    static func updateAllowLan(allow: Bool) async {
-        Logger.log("update allow lan:\(allow)", level: .debug)
-        do {
-            _ = try await req(
-                "/configs",
-                method: .PATCH,
-                parameters: ["allow-lan": allow],
-                encoding: .json
-            )
-            .validate()
-            .responseData
-        } catch {
+    static func updateAllowLan(allow: Bool) async -> Bool {
+        let result = await req(
+            "/configs",
+            method: .PATCH,
+            parameters: ["allow-lan": allow],
+            encoding: .json
+        )
+        .validate()
+        .response
+        if let error = result.error {
             Logger.log("update allow lan failed: \(error.localizedDescription)", level: .error)
+            return false
         }
+        return result.httpResponse.map { (200..<300).contains($0.statusCode) } ?? false
     }
 
     static func updateProxyGroup(group: String, selectProxy: String) async -> Bool {

@@ -59,18 +59,25 @@ final class ConfigReloadManager {
         showNotification: Bool = true,
         onlyIfSelected expectedConfig: String? = nil
     ) async -> ErrorString? {
-        // Keep composing and applying a profile in the same ordered operation.
-        // Older I/O must not overtake a newer selection at the kernel or on disk.
+        await enqueueConfigOperation {
+            await self.applyConfigUpdate(
+                configName: configName,
+                showNotification: showNotification,
+                expectedConfig: expectedConfig
+            )
+        }
+    }
+
+    // A profile reload and an explicit LAN change must not overwrite each other.
+    private func enqueueConfigOperation(
+        _ operation: @escaping @MainActor () async -> ErrorString?
+    ) async -> ErrorString? {
         configUpdateSequence &+= 1
         let sequence = configUpdateSequence
         let previous = queuedConfigUpdate
         let task = Task { @MainActor in
             _ = await previous?.value
-            return await applyConfigUpdate(
-                configName: configName,
-                showNotification: showNotification,
-                expectedConfig: expectedConfig
-            )
+            return await operation()
         }
         queuedConfigUpdate = task
         let result = await task.value
@@ -78,6 +85,41 @@ final class ConfigReloadManager {
             queuedConfigUpdate = nil
         }
         return result
+    }
+
+    @discardableResult
+    func setAllowLan(_ enabled: Bool) async -> Bool {
+        let controller = RemoteControlManager.selectConfig?.uuid
+        let notConfirmed = NSLocalizedString("Could not confirm the LAN proxy setting. Check the controller connection and try again.", comment: "")
+        let error = await enqueueConfigOperation {
+            guard RemoteControlManager.selectConfig?.uuid == controller else { return notConfirmed }
+            let accepted = await ApiRequest.updateAllowLan(allow: enabled)
+            guard RemoteControlManager.selectConfig?.uuid == controller,
+                  let current = await ApiRequest.requestConfig(),
+                  RemoteControlManager.selectConfig?.uuid == controller else { return notConfirmed }
+            ConfigManager.shared.currentConfig = current
+            guard accepted, current.allowLan == enabled else { return notConfirmed }
+            if controller == nil {
+                ConfigOverride.shared.allowLan = enabled
+            }
+            if enabled && current.usedHttpPort == 0 {
+                UserNotificationCenter.shared.post(
+                    title: NSLocalizedString("LAN access is enabled, but no HTTP proxy port is listening.", comment: ""),
+                    info: NSLocalizedString("For a phone's HTTP proxy, configure an HTTP or mixed port and check whether it is already in use.", comment: ""),
+                    notiOnly: false
+                )
+            }
+            return nil
+        }
+        if let error {
+            UserNotificationCenter.shared.post(
+                title: NSLocalizedString("LAN proxy setting was not confirmed", comment: ""),
+                info: error,
+                notiOnly: false
+            )
+            return false
+        }
+        return true
     }
 
     private func applyConfigUpdate(

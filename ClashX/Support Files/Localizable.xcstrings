@@ -136,6 +136,46 @@
         }
       }
     },
+    "Could not confirm the LAN proxy setting. Check the controller connection and try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未能确认局域网代理设置。请检查与控制器的连接后重试。"
+          }
+        }
+      }
+    },
+    "LAN access is enabled, but no HTTP proxy port is listening." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网访问已开启，但没有 HTTP 代理端口在监听。"
+          }
+        }
+      }
+    },
+    "For a phone's HTTP proxy, configure an HTTP or mixed port and check whether it is already in use." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机需要 HTTP 代理时，请配置 HTTP 或混合端口，并检查端口是否被占用。"
+          }
+        }
+      }
+    },
+    "LAN proxy setting was not confirmed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网代理设置未确认"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {
