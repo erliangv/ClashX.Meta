@@ -24,7 +24,6 @@ struct ConfigView: View {
 	@State var interfaceName: String = "en0"
 	
 	@State private var hasLoadedConfig = false
-	@State private var isApplyingConfig = false
 	@State private var isSwitchingMode = false
 	
 	private let toggleStyle = SwitchToggleStyle()
@@ -70,8 +69,6 @@ struct ConfigView: View {
 
 	@MainActor
 	func apply(config: ClashConfig) {
-		isApplyingConfig = true
-
 		httpPort = config.port
 		socks5Port = config.socksPort
 		mixedPort = config.mixedPort
@@ -89,13 +86,12 @@ struct ConfigView: View {
 		interfaceName = config.interfaceName
 
 		hasLoadedConfig = true
-		isApplyingConfig = false
 	}
 	
 	
 	var modeView: some View {
 		Picker("", selection: Binding(get: { mode }, set: { requestedMode in
-            guard hasLoadedConfig, !isApplyingConfig, !isSwitchingMode, requestedMode != mode else { return }
+            guard hasLoadedConfig, !isSwitchingMode, requestedMode != mode else { return }
             isSwitchingMode = true
             Task { @MainActor in
                 defer { isSwitchingMode = false }
@@ -181,21 +177,15 @@ struct ConfigView: View {
 			
 			
 			ConfigItemView(name: "Enable TUN Device") {
-				Toggle("", isOn: $enableTUNDevice)
-					.toggleStyle(toggleStyle)
-					.onChange(of: enableTUNDevice) { newValue in
-						guard hasLoadedConfig, !isApplyingConfig else { return }
-						guard newValue != ProxyManager.shared.runtimeState.tunActive else { return }
-						Task {
-							await ProxyManager.shared.setTunEnabled(newValue)
-						}
-					}
-					.onReceive(ProxyManager.shared.$runtimeTunActive) { newRuntimeTunActive in
-						guard hasLoadedConfig, !isApplyingConfig else { return }
-						if enableTUNDevice != newRuntimeTunActive {
-							enableTUNDevice = newRuntimeTunActive
-						}
-					}
+                Toggle("", isOn: userToggle($enableTUNDevice) { newValue in
+                    guard newValue != ProxyManager.shared.runtimeState.tunActive else { return }
+                    Task { await ProxyManager.shared.setTunEnabled(newValue) }
+                })
+                .toggleStyle(toggleStyle)
+                .onReceive(ProxyManager.shared.$runtimeTunActive) { newRuntimeTunActive in
+                    guard hasLoadedConfig, enableTUNDevice != newRuntimeTunActive else { return }
+                    enableTUNDevice = newRuntimeTunActive
+                }
 			}
 			
 			
@@ -226,6 +216,16 @@ struct ConfigView: View {
 		}
 	}
 	
+    // Updating @State from a kernel snapshot is display-only. Only a control
+    // writing through this binding may change an override or send a request.
+    private func userToggle(_ state: Binding<Bool>, onChange: @escaping (Bool) -> Void) -> Binding<Bool> {
+        Binding(get: { state.wrappedValue }, set: { newValue in
+            guard hasLoadedConfig, state.wrappedValue != newValue else { return }
+            state.wrappedValue = newValue
+            onChange(newValue)
+        })
+    }
+
 	var content2: some View {
 		LazyVGrid(columns: [
 			GridItem(.flexible()),
@@ -233,29 +233,25 @@ struct ConfigView: View {
 		], alignment: .leading) {
 			
 			ConfigItemView(name: "Allow LAN") {
-				Toggle("", isOn: $allowLAN)
-					.toggleStyle(toggleStyle)
-					.onChange(of: allowLAN) { newValue in
-						guard hasLoadedConfig, !isApplyingConfig else { return }
-						ConfigOverride.shared.allowLan = newValue
-						Task {
-							await ApiRequest.updateAllowLan(allow: newValue)
-							await refreshConfig()
-						}
-					}
+                Toggle("", isOn: userToggle($allowLAN) { newValue in
+                    ConfigOverride.shared.allowLan = newValue
+                    Task {
+                        await ApiRequest.updateAllowLan(allow: newValue)
+                        await refreshConfig()
+                    }
+                })
+                .toggleStyle(toggleStyle)
 			}
 			
 			ConfigItemView(name: "Sniffer") {
-				Toggle("", isOn: $sniffer)
-					.toggleStyle(toggleStyle)
-					.onChange(of: sniffer) { newValue in
-						guard hasLoadedConfig, !isApplyingConfig else { return }
-						ConfigOverride.shared.snifferEnable = newValue
-						Task {
-							await ApiRequest.updateSniffing(enable: newValue)
-							await refreshConfig()
-						}
-					}
+                Toggle("", isOn: userToggle($sniffer) { newValue in
+                    ConfigOverride.shared.snifferEnable = newValue
+                    Task {
+                        await ApiRequest.updateSniffing(enable: newValue)
+                        await refreshConfig()
+                    }
+                })
+                .toggleStyle(toggleStyle)
 			}
 			
 			/*
