@@ -116,26 +116,42 @@ class AlphaMetaDownloader: NSObject {
 		}
 	}
     
-	static func alphaCoreAsset(_ assets: [ReleasesResp.Asset]) async throws -> ReleasesResp.Asset {
-		guard let assetName = assetName(),
-		      let asset = assets.first(where: {
-                  guard $0.state == "uploaded", $0.contentType == "application/gzip" else { return false }
-                  
-                  let names = $0.name.split(separator: "-").map(String.init)
-                  guard names.count > 4,
-                        names[0] == "mihomo",
-		              names[1] == "darwin",
-		              names[2] == assetName,
-		              names[3] == "alpha" else { return false }
-				
-			return true
-		      }) else {
-			throw AlphaMetaError.alphaCoreAssetNotFound
-		}
-        
+    static func alphaCoreAsset(_ assets: [ReleasesResp.Asset]) async throws -> ReleasesResp.Asset {
+        guard let architecture = assetName(),
+              let asset = selectAlphaCoreAsset(assets, architecture: architecture) else {
+            throw AlphaMetaError.alphaCoreAssetNotFound
+        }
         return asset
     }
-    
+
+    static func selectAlphaCoreAsset(_ assets: [ReleasesResp.Asset], architecture: String) -> ReleasesResp.Asset? {
+        let builds: [String]
+        switch architecture {
+        case "amd64":
+            // The plain amd64 build has historically targeted v3.
+            // Prefer a baseline build when the release publishes one.
+            builds = ["amd64-v1", "amd64-compatible", "amd64"]
+        case "arm64":
+            builds = ["arm64"]
+        default:
+            return nil
+        }
+
+        for build in builds {
+            let prefix = "mihomo-darwin-\(build)-alpha-"
+            if let asset = assets.first(where: {
+                $0.state == "uploaded"
+                    && $0.contentType == "application/gzip"
+                    && $0.name.hasPrefix(prefix)
+                    && $0.name.hasSuffix(".gz")
+                    && $0.name.count > prefix.count + ".gz".count
+            }) {
+                return asset
+            }
+        }
+        return nil
+    }
+
     static func checksumString(_ assets: [ReleasesResp.Asset], asset: ReleasesResp.Asset) async throws -> String {
         
 		guard let checksumsAsset = assets.first(where: { $0.name == "checksums.txt" }),
