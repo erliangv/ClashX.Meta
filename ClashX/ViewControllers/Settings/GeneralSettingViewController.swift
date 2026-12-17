@@ -79,12 +79,13 @@ class GeneralSettingViewController: NSViewController {
             Settings.enableIPV6 = $0
         }.disposed(by: disposeBag)
 
-        if let config = ConfigManager.shared.currentConfig {
-            let activePort = config.usedHttpPort > 0 ? config.usedHttpPort : config.usedSocksPort
-            proxyPortTextField.integerValue = activePort
-        } else {
-            proxyPortTextField.integerValue = Settings.proxyPort
-        }
+        proxyPortTextField.integerValue = Settings.proxyPort
+        proxyPortTextField.toolTip = NSLocalizedString(
+            "Use 0 to follow the profile port. A custom port supports HTTP and SOCKS. Restart ClashX Meta to apply changes.",
+            comment: ""
+        )
+        proxyPortTextField.target = self
+        proxyPortTextField.action = #selector(saveProxyPort)
         apiPortTextField.integerValue = Settings.apiPort
         apiPortTextField.toolTip = NSLocalizedString(
             "Use 0 to follow the profile port. Changes take effect after restarting ClashX Meta.", comment: ""
@@ -101,16 +102,18 @@ class GeneralSettingViewController: NSViewController {
         apiPortTextField.target = self
         apiPortTextField.action = #selector(saveControllerPort)
 
-        proxyPortTextField.rx.text
-            .compactMap { $0 }
-            .compactMap { Int($0) }
-            .bind {
-                Settings.proxyPort = $0
-            }.disposed(by: disposeBag)
-
         allowApiLanUsageSwitcher.state = .off
         allowApiLanUsageSwitcher.isEnabled = false
-        proxyPortTextField.isEnabled = false
+    }
+
+    @objc private func saveProxyPort() {
+        let value = proxyPortTextField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            Settings.proxyPort = 0
+        } else if let port = Int(value), (0...65535).contains(port) {
+            Settings.proxyPort = port
+        }
+        proxyPortTextField.integerValue = Settings.proxyPort
     }
 
     @objc private func saveControllerPort() {

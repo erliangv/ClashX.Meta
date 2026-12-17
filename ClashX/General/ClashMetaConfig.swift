@@ -119,13 +119,19 @@ class ClashMetaConfig: NSObject {
             }
         }
 
-        mutating func updatePorts(_ usedPorts: String) {
-            let usedPorts = usedPorts.split(separator: ",").compactMap {
-                Int($0)
-            }
+        mutating func applyProxyPortOverride(_ preferred: Int) {
+            mixedPort = preferred
+            // Separate listeners on other ports are independent of the override.
+            if port == preferred { port = 0 }
+            if socksPort == preferred { socksPort = 0 }
+        }
 
+        mutating func updatePorts(_ usedPorts: Set<Int>, fixedMixedPort: Int?) {
             var availablePorts = Set(1...65535)
             availablePorts.subtract(usedPorts)
+            if let fixedMixedPort {
+                availablePorts.remove(fixedMixedPort)
+            }
 
             func update(_ port: Int?) -> Int? {
                 guard let p = port, p != 0 else { return port }
@@ -144,7 +150,7 @@ class ClashMetaConfig: NSObject {
 
             port = update(port)
             socksPort = update(socksPort)
-            mixedPort = update(mixedPort)
+            if fixedMixedPort == nil { mixedPort = update(mixedPort) }
 
             let ecPort: Int = {
                 if let port = externalController.components(separatedBy: ":").last,

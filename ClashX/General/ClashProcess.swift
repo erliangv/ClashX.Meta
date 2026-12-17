@@ -304,7 +304,19 @@ actor ClashProcess {
 		let paths = try await safePaths()
 		var config = await ClashMetaConfig.generateInitConfig()
 		config.safePaths = paths.joined(separator: ":")
-		config.updatePorts(await usedPorts() ?? "")
+		let occupied = Set((await usedPorts() ?? "").split(separator: ",").compactMap { Int($0) })
+        let configuredPort = Settings.sessionProxyPort
+        if let configuredPort {
+            if occupied.contains(configuredPort) {
+                let format = NSLocalizedString(
+                    "Proxy port %d is in use. Choose another port in Settings or enter 0 to follow the profile.",
+                    comment: ""
+                )
+                throw StartMetaError.startMetaFailed(String(format: format, configuredPort))
+            }
+            config.applyProxyPortOverride(configuredPort)
+        }
+        config.updatePorts(occupied, fixedMixedPort: configuredPort)
 		return config
 	}
     

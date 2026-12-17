@@ -79,8 +79,17 @@ final class ConfigOverride {
         yaml["mode"] = .init(mode.rawValue)
         yaml["log-level"] = .init(logLevel.rawValue)
 
+        Self.applyProxyPortOverride(&yaml, preferred: Settings.sessionProxyPort)
         applySnifferOverride(&yaml)
         applyTunOverride(&yaml)
+    }
+
+    static func applyProxyPortOverride(_ yaml: inout Node, preferred: Int?) {
+        guard let preferred else { return }
+        yaml["mixed-port"] = .init(String(preferred))
+        for key in ["port", "socks-port"] where yaml[key]?.int == preferred {
+            yaml[key] = .init("0")
+        }
     }
 
     private func applySnifferOverride(_ yaml: inout Node) {

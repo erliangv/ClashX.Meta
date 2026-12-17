@@ -64,6 +64,26 @@
         }
       }
     },
+    "Use 0 to follow the profile port. A custom port supports HTTP and SOCKS. Restart ClashX Meta to apply changes." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "填 0 使用配置文件的端口。自定义端口同时支持 HTTP 和 SOCKS，重启 ClashX Meta 后生效。"
+          }
+        }
+      }
+    },
+    "Proxy port %d is in use. Choose another port in Settings or enter 0 to follow the profile." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代理端口 %d 已被占用。请在设置中选择其他端口，或填 0 使用配置文件的端口。"
+          }
+        }
+      }
+    },
     "[TFO]" : {
       "localizations" : {
         "zh-Hans" : {

@@ -37,8 +37,16 @@ enum Settings {
     @UserDefault("disableMenubarNotice", defaultValue: false)
     static var disableMenubarNotice: Bool
 
-    @UserDefault("proxyPort", defaultValue: 0)
+    // The old disabled field could write its displayed port through a binding.
+    // Only a port explicitly saved with the new field may override a profile.
+    @UserDefault("proxyMixedPortOverride", defaultValue: 0)
     static var proxyPort: Int
+
+    // Keep the chosen port stable across config reloads until the next launch.
+    static let sessionProxyPort: Int? = {
+        let saved = proxyPort
+        return (1...65535).contains(saved) ? saved : nil
+    }()
 
     @UserDefault("apiPort", defaultValue: 0)
     static var apiPort: Int
