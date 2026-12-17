@@ -59,8 +59,11 @@ class RemoteConfigManager {
         refreshActivity?.tolerance = 60 * 60
 
         refreshActivity?.schedule { [weak self] completionHandler in
-            self?.autoUpdateCheck()
-            completionHandler(NSBackgroundActivityScheduler.Result.finished)
+            Task {
+                // Keep the background activity active until its actual work finishes.
+                await self?.autoUpdateCheckIfNeeded()
+                completionHandler(.finished)
+            }
         }
     }
 
@@ -86,6 +89,7 @@ class RemoteConfigManager {
         await updateCheck()
     }
 
+    @MainActor
     func updateCheck(ignoreTimeLimit: Bool = false, showNotification: Bool = false) async {
         await withTaskGroup(of: Void.self) { group in
             configs.forEach { config in
