@@ -70,12 +70,27 @@ class ClashProviderSubInfo: Codable {
 	let upload: Int64
 	let download: Int64
 	let total: Int64
-	let expire: Int
+	let expire: Int?
+
+    var usedBytes: Int64? {
+        guard upload >= 0, download >= 0 else { return nil }
+        let (bytes, overflow) = upload.addingReportingOverflow(download)
+        return overflow ? nil : bytes
+    }
 
     private enum CodingKeys: String, CodingKey {
         case upload = "Upload",
              download = "Download",
              total = "Total",
              expire = "Expire"
+    }
+
+    required init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        upload = try fields.decode(Int64.self, forKey: .upload)
+        download = try fields.decode(Int64.self, forKey: .download)
+        total = try fields.decode(Int64.self, forKey: .total)
+        // Some providers omit expiry even when usage is available.
+        expire = try? fields.decode(Int.self, forKey: .expire)
     }
 }

@@ -34,29 +34,19 @@ class DBProxyProvider: ObservableObject, Identifiable {
 		proxies = provider.proxies.map(DBProxy.init)
 		type = provider.type
 		vehicleType = provider.vehicleType
-		subscriptionUsage = SubscriptionUsage(info: provider.subscriptionInfo)
+		let usage = SubscriptionUsage(info: provider.subscriptionInfo)
+		subscriptionUsage = usage
 		
 		if let info = provider.subscriptionInfo {
-			let used = info.download + info.upload
-			let total = info.total
+            if let usage {
+                trafficInfo = "\(usage.usedText) / \(usage.totalText) ( \(usage.percentText) )"
+                trafficPercentage = usage.percentText
+            } else {
+                trafficInfo = info.usedBytes.map(ByteFormat.quota) ?? "—"
+                trafficPercentage = "—"
+            }
 
-			// Unlimited plans report total == 0; guard the percentage math.
-			if total > 0 {
-				let trafficRate = String(format: "%.2f", Double(used) / Double(total) * 100)
-				trafficInfo = ByteFormat.quota(used)
-				+ " / "
-				+ ByteFormat.quota(total)
-				+ " ( \(trafficRate)% )"
-				self.trafficPercentage = trafficRate + "%"
-			} else {
-				trafficInfo = ByteFormat.quota(used)
-				self.trafficPercentage = "0.0%"
-			}
-			
-			let expire = info.expire
-			if expire == 0 {
-				expireDate = String(format: NSLocalizedString("Expire: %@", comment: ""), NSLocalizedString("none", comment: ""))
-			} else {
+            if let expire = info.expire, expire > 0 {
 				let eDate = Date(timeIntervalSince1970: TimeInterval(expire))
 				if #available(macOS 12.0, *) {
 					expireDate = String(format: NSLocalizedString("Expire: %@", comment: ""), eDate.formatted())
@@ -66,12 +56,16 @@ class DBProxyProvider: ObservableObject, Identifiable {
 					dateFormatter.timeStyle = .short
 					expireDate = String(format: NSLocalizedString("Expire: %@", comment: ""), dateFormatter.string(from: eDate))
 				}
-			}
+            } else if info.expire == 0 {
+                expireDate = String(format: NSLocalizedString("Expire: %@", comment: ""), NSLocalizedString("none", comment: ""))
+            } else {
+                expireDate = ""
+            }
 
 		} else {
 			trafficInfo = ""
 			expireDate = ""
-			trafficPercentage = "0.0%"
+			trafficPercentage = "—"
 		}
 		
         self.updatedAt = DashboardFormatters.providerUpdateText(for: provider.updatedAt)
@@ -96,18 +90,13 @@ struct SubscriptionUsage: Equatable {
 	let ratio: CGFloat
 
 	init?(info: ClashProviderSubInfo?) {
-		guard let info,
-		      info.upload >= 0,
-		      info.download >= 0,
-		      info.total > 0 else { return nil }
-		let used = info.upload + info.download
-		guard used >= 0 else { return nil }
+		guard let info, let used = info.usedBytes, info.total > 0 else { return nil }
 
 		usedText = ByteFormat.quota(used)
 		totalText = ByteFormat.quota(info.total)
 		ratio = min(CGFloat(used) / CGFloat(info.total), 1)
-		let percent = Int((Double(used) / Double(info.total) * 100).rounded())
-		percentText = String(format: "%d%%", percent)
+		let percent = Double(used) / Double(info.total) * 100
+		percentText = String(format: "%.0f%%", percent)
 	}
 }
 

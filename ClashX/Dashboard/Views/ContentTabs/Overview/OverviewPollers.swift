@@ -59,25 +59,18 @@ final class SubscriptionPoller: ObservableObject {
             $0.type == .Proxy && $0.vehicleType == .HTTP && $0.proxies.contains { $0.name == name }
         }) else { return nil }
         guard let info = provider.subscriptionInfo,
-              info.upload >= 0, info.download >= 0, info.total > 0 else { return nil }
-        let used = info.upload + info.download
-        guard used >= 0 else { return nil }
+              let usage = SubscriptionUsage(info: info) else { return nil }
 
-        let ratio = min(CGFloat(used) / CGFloat(info.total), 1)
-        let percent = Int((Double(used) / Double(info.total) * 100).rounded())
-        let totalText = ByteFormat.quota(info.total)
-        let usedText = ByteFormat.quota(used)
-
-        var helpParts: [String] = ["\(usedText) / \(totalText)"]
-        if info.expire > 0 {
-            let date = Date(timeIntervalSince1970: TimeInterval(info.expire)).formatted(date: .abbreviated, time: .omitted)
+        var helpParts: [String] = ["\(usage.usedText) / \(usage.totalText)"]
+        if let expire = info.expire, expire > 0 {
+            let date = Date(timeIntervalSince1970: TimeInterval(expire)).formatted(date: .abbreviated, time: .omitted)
             helpParts.append(String(format: NSLocalizedString("Expire: %@", comment: ""), date))
-        } else {
+        } else if info.expire == 0 {
             helpParts.append(String(format: NSLocalizedString("Expire: %@", comment: ""), NSLocalizedString("none", comment: "")))
         }
 
-        return Display(totalText: totalText, ratio: ratio,
-                        percentText: String(format: "%d%%", percent),
+        return Display(totalText: usage.totalText, ratio: usage.ratio,
+                        percentText: usage.percentText,
                         helpText: helpParts.joined(separator: " · "))
     }
 }
