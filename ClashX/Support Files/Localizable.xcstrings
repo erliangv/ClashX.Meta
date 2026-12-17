@@ -34,6 +34,22 @@
         }
       }
     },
+    "ClashX Meta does not have permission to read the configuration file." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ClashX Meta 没有读取此配置文件的权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ClashX Meta 沒有讀取此設定檔的權限。"
+          }
+        }
+      }
+    },
     "Could not load proxy groups." : {
       "localizations" : {
         "zh-Hans" : {
@@ -98,6 +114,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重試"
+          }
+        }
+      }
+    },
+    "The iCloud configuration folder is unavailable." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法访问 iCloud 配置文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法存取 iCloud 設定檔資料夾。"
+          }
+        }
+      }
+    },
+    "The configuration file is missing or has not downloaded yet." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件不存在或尚未下载。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定檔不存在或尚未下載。"
+          }
+        }
+      }
+    },
+    "The configuration file could not be read." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取配置文件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取設定檔。"
+          }
+        }
+      }
+    },
+    "The configuration file must use UTF-8 encoding." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件必须使用 UTF-8 编码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定檔必須使用 UTF-8 編碼。"
+          }
+        }
+      }
+    },
+    "The configuration file does not contain valid YAML." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置文件不是有效的 YAML。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定檔不是有效的 YAML。"
+          }
+        }
+      }
+    },
+    "The local configuration cache could not be prepared." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法创建本地配置缓存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法建立本機設定檔快取。"
           }
         }
       }

@@ -136,8 +136,16 @@ final class ConfigReloadManager {
 
         ClashProxy.cleanCache()
 
-        guard let composedPath = await ConfigOverride.shared.composeConfig(configName: config) else {
-            return "compose config failed"
+        let composedPath: String
+        do {
+            composedPath = try await ConfigOverride.shared.composeConfig(configName: config)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
+            let message = error.localizedDescription
+            UpdateConfigAction.showError(text: message, configName: config)
+            return message
         }
 
         // A background update must not reload a different profile chosen during I/O.

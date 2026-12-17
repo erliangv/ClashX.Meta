@@ -55,18 +55,54 @@ final class ConfigOverride {
         return intent.tunOverridden ? intent.tunEnabled : nil
     }
 
-    func composeConfig(configName: String) async -> String? {
-        guard let configPath = await ApiRequest.findConfigPath(configName: configName),
-              let yamlString = readFileString(configPath),
-              var yaml = try? Yams.compose(yaml: yamlString) else {
-            return nil
+    enum ComposeError: LocalizedError {
+        case locationUnavailable, missing, permissionDenied, unreadable, invalidEncoding, invalidYAML, cacheUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .locationUnavailable: return NSLocalizedString("The iCloud configuration folder is unavailable.", comment: "")
+            case .missing: return NSLocalizedString("The configuration file is missing or has not downloaded yet.", comment: "")
+            case .permissionDenied: return NSLocalizedString("ClashX Meta does not have permission to read the configuration file.", comment: "")
+            case .unreadable: return NSLocalizedString("The configuration file could not be read.", comment: "")
+            case .invalidEncoding: return NSLocalizedString("The configuration file must use UTF-8 encoding.", comment: "")
+            case .invalidYAML: return NSLocalizedString("The configuration file does not contain valid YAML.", comment: "")
+            case .cacheUnavailable: return NSLocalizedString("The local configuration cache could not be prepared.", comment: "")
+            }
+        }
+    }
+
+    static func readConfigText(at url: URL) throws -> String {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError {
+            switch error.code {
+            case .fileNoSuchFile, .fileReadNoSuchFile: throw ComposeError.missing
+            case .fileReadNoPermission: throw ComposeError.permissionDenied
+            default: throw ComposeError.unreadable
+            }
+        } catch {
+            throw ComposeError.unreadable
         }
 
-        await applyOverrides(&yaml)
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw ComposeError.invalidEncoding
+        }
+        return text
+    }
 
+    func composeConfig(configName: String) async throws -> String {
+        guard let configPath = await ApiRequest.findConfigPath(configName: configName) else {
+            throw ComposeError.locationUnavailable
+        }
+        let yamlString = try Self.readConfigText(at: URL(fileURLWithPath: configPath))
+        guard var yaml = try? Yams.compose(yaml: yamlString) else { throw ComposeError.invalidYAML }
+        try Task.checkCancellation()
+        await applyOverrides(&yaml)
+        try Task.checkCancellation()
         guard let result = try? Yams.serialize(node: yaml),
               let path = RemoteConfigManager.createCacheConfig(string: result) else {
-            return nil
+            throw ComposeError.cacheUnavailable
         }
         return path
     }

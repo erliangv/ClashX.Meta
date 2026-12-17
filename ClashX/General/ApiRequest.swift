@@ -127,10 +127,14 @@ class ApiRequest {
     }
 
     static func requestConfigUpdate(configName: String) async -> ErrorString? {
-        guard let path = await ConfigOverride.shared.composeConfig(configName: configName) else {
-            return "compose config failed"
+        do {
+            let path = try await ConfigOverride.shared.composeConfig(configName: configName)
+            return await requestConfigUpdate(configPath: path).diagnostic
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return error.localizedDescription
         }
-        return await requestConfigUpdate(configPath: path).diagnostic
     }
 
     // Mihomo's non-forced config reload intentionally retains its existing listeners.

@@ -373,8 +373,13 @@ actor ClashProcess {
 		let configName = ConfigManager.selectConfigName
 		Logger.log("Push init config file: \(configName)")
 
-		guard let composedPath = await ConfigOverride.shared.composeConfig(configName: configName) else {
-			throw StartMetaError.pushConfigFailed("compose config failed")
+		let composedPath: String
+		do {
+			composedPath = try await ConfigOverride.shared.composeConfig(configName: configName)
+		} catch is CancellationError {
+			throw CancellationError()
+		} catch {
+			throw StartMetaError.pushConfigFailed(error.localizedDescription)
 		}
 
         switch await ApiRequest.requestConfigUpdate(configPath: composedPath) {
