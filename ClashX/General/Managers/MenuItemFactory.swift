@@ -32,7 +32,8 @@ class MenuItemFactory {
     @MainActor
     static func refreshExistingMenuItems() async {
         let info = await ApiRequest.getMergedProxyData()
-        if info.proxiesMap.keys != cachedProxyData?.proxiesMap.keys {
+        guard !info.proxiesMap.isEmpty else { return }
+        if Set(info.proxiesMap.keys) != cachedProxyData.map({ Set($0.proxiesMap.keys) }) {
             await refreshMenuItems(mergedData: info)
             return
         }
@@ -45,7 +46,6 @@ class MenuItemFactory {
     @MainActor
     static func recreateProxyMenuItems() async {
         let proxyInfo = await ApiRequest.getMergedProxyData()
-        cachedProxyData = proxyInfo
         await refreshMenuItems(mergedData: proxyInfo)
     }
 
@@ -58,7 +58,7 @@ class MenuItemFactory {
     @MainActor
     static func refreshMenuItems(mergedData proxyInfo: ClashProxyResp?) async {
         let leftPadding = AppDelegate.shared.hasMenuSelected()
-        guard let proxyInfo = proxyInfo else { return }
+        guard let proxyInfo, !proxyInfo.proxiesMap.isEmpty else { return }
 
         let hideState = NSControl.StateValue(rawValue: hideUnselectable)
 
@@ -108,6 +108,8 @@ class MenuItemFactory {
 
         let items = Array(menuItems.reversed())
         updateProxyList(withMenus: items)
+        // Remember the menu we actually installed, including rebuilds from menu opening.
+        cachedProxyData = proxyInfo
 
         refreshProxyProviderMenuItems(mergedData: proxyInfo)
         await recreateRuleProvidersMenuItems()
