@@ -42,51 +42,85 @@ class MetaTask: NSObject {
     private static let plistDir = "/Library/LaunchDaemons"
     private static var plistPath: String { "\(plistDir)/\(plistFileName)" }
 
-    private var serverResult: MetaServer?
+    @MainActor private var generation: UInt64 = 0
+    @MainActor private var launchCommands: Task<Void, Error>?
+    @MainActor private var stopCommands: Task<Void, Never>?
 
-    private func stdoutLogPath(_ confPath: String) -> String {
-        "\(confPath)/logs/\(serverResult?.sessionId ?? "")/\(kCoreLogName)"
+    private func stdoutLogPath(_ confPath: String, server: MetaServer) -> String {
+        "\(confPath)/logs/\(server.sessionId)/\(kCoreLogName)"
     }
 
-    private func stderrLogPath(_ confPath: String) -> String {
-        "\(confPath)/logs/\(serverResult?.sessionId ?? "")/\(kCoreCrashLogName)"
+    private func stderrLogPath(_ confPath: String, server: MetaServer) -> String {
+        "\(confPath)/logs/\(server.sessionId)/\(kCoreCrashLogName)"
     }
 
     // MARK: - Public API
 
+    @MainActor
     func start(_ path: String,
                confPath: String,
                confFilePath: String,
-               confJSON: String) -> AsyncStream<String> {
-        return AsyncStream { continuation in
-            let task = Task { [weak self] in
-                defer { continuation.finish() }
-                guard let self, !Task.isCancelled else { return }
-
-                do {
-                    let result = try await self.startProcess(path,
-                                                             confPath: confPath,
-                                                             confFilePath: confFilePath,
-                                                             confJSON: confJSON)
-                    if let result, !Task.isCancelled {
-                        continuation.yield(result)
-                    }
-                } catch let error as StartError {
-                    if !Task.isCancelled { continuation.yield(error.localizedDescription) }
-                } catch {
-                    if !Task.isCancelled { continuation.yield("Start meta error, \(error.localizedDescription).") }
-                }
-            }
-            continuation.onTermination = { @Sendable reason in
-                if case .cancelled = reason { task.cancel() }
-            }
+               confJSON: String) async -> String? {
+        guard stopCommands == nil, launchCommands == nil else {
+            return "The Mihomo launch service is busy."
         }
+        guard let result = try? JSONDecoder().decode(MetaServer.self, from: Data(confJSON.utf8)) else {
+            return StartError.invalidConfig.localizedDescription
+        }
+        generation &+= 1
+        let currentGeneration = generation
+        let commands = Task {
+            if await terminateExistingMeta() {
+                try validateLaunch(currentGeneration)
+                try await Task.sleep(seconds: 1)
+            }
+            try validateLaunch(currentGeneration)
+            try writePlist(path: path, confPath: confPath, confFilePath: confFilePath, server: result)
+            _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
+            try validateLaunch(currentGeneration)
+            _ = try await run(.name("launchctl"), arguments: ["load", Self.plistPath], output: .discarded)
+            try validateLaunch(currentGeneration)
+            _ = try await run(.name("launchctl"), arguments: ["start", Self.label], output: .discarded)
+        }
+        launchCommands = commands
+        let outcome = await commands.result
+        // A concurrent stop owns clearing the in-flight state in that case.
+        guard generation == currentGeneration else { return "Mihomo startup was interrupted." }
+        launchCommands = nil
+        if case let .failure(error) = outcome {
+            return "Start meta error: \(error.localizedDescription)."
+        }
+
+        let ready = await probeReadiness(result, logPath: stdoutLogPath(confPath, server: result))
+        return generation == currentGeneration ? ready : "Mihomo startup was interrupted."
     }
 
+    @MainActor
+    private func validateLaunch(_ ticket: UInt64) throws {
+        guard ticket == generation else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
+    @MainActor
     func stop() async {
-        _ = try? await run(.name("launchctl"), arguments: ["stop", Self.label], output: .discarded)
-        _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
-        try? FileManager.default.removeItem(atPath: Self.plistPath)
+        if let stopCommands {
+            await stopCommands.value
+            return
+        }
+        generation &+= 1
+        let pendingLaunch = launchCommands
+        let commands = Task {
+            // Do not cancel a running launchctl call: first let it finish,
+            // then stop/unload so it cannot undo the cleanup afterwards.
+            _ = await pendingLaunch?.result
+            _ = try? await run(.name("launchctl"), arguments: ["stop", Self.label], output: .discarded)
+            _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
+            try? FileManager.default.removeItem(atPath: Self.plistPath)
+        }
+        stopCommands = commands
+        await commands.value
+        launchCommands = nil
+        stopCommands = nil
     }
 
     @discardableResult
@@ -183,30 +217,7 @@ class MetaTask: NSObject {
 
     // MARK: - Private
 
-    private func startProcess(_ path: String,
-                              confPath: String,
-                              confFilePath: String,
-                              confJSON: String) async throws -> String? {
-        guard let confData = confJSON.data(using: .utf8),
-              let result = try? JSONDecoder().decode(MetaServer.self, from: confData) else {
-            throw StartError.invalidConfig
-        }
-        serverResult = result
-        let logPath = stdoutLogPath(confPath)
-
-        try Task.checkCancellation()
-        try writePlist(path: path, confPath: confPath, confFilePath: confFilePath)
-
-        _ = try? await run(.name("launchctl"), arguments: ["unload", Self.plistPath], output: .discarded)
-        try Task.checkCancellation()
-        do {
-            _ = try await run(.name("launchctl"), arguments: ["load", Self.plistPath], output: .discarded)
-            try Task.checkCancellation()
-            _ = try await run(.name("launchctl"), arguments: ["start", Self.label], output: .discarded)
-        } catch {
-            return "Start meta error: \(error.localizedDescription)."
-        }
-
+    private func probeReadiness(_ result: MetaServer, logPath: String) async -> String? {
         let logs = StartLogs()
         let tasks: [@Sendable () async -> String?] = [
             { [self] in
@@ -275,8 +286,7 @@ class MetaTask: NSObject {
         }
     }
 
-    private func writePlist(path: String, confPath: String, confFilePath: String) throws {
-        guard let serverResult else { return }
+    private func writePlist(path: String, confPath: String, confFilePath: String, server: MetaServer) throws {
         var programArguments = [path, "-d", confPath]
         if !confFilePath.isEmpty {
             programArguments.append(contentsOf: ["-f", confFilePath])
@@ -286,9 +296,9 @@ class MetaTask: NSObject {
             "Label": Self.label,
             "ProgramArguments": programArguments,
             "WorkingDirectory": confPath,
-            "EnvironmentVariables": ["SAFE_PATHS": serverResult.safePaths],
-            "StandardOutPath": stdoutLogPath(confPath),
-            "StandardErrorPath": stderrLogPath(confPath),
+            "EnvironmentVariables": ["SAFE_PATHS": server.safePaths],
+            "StandardOutPath": stdoutLogPath(confPath, server: server),
+            "StandardErrorPath": stderrLogPath(confPath, server: server),
             "KeepAlive": false
         ]
 

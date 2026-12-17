@@ -225,18 +225,11 @@ private extension ProxyConfigHelper {
 
 	@MainActor
     func startMeta(_ message: ProxyConfigHelperMessages.StartMeta) async -> String? {
-        if await terminateExistingMeta() {
-            try? await Task.sleep(seconds: 1)
-        }
-        var result: String?
-        for await value in metaTask.start(message.path,
-                                          confPath: message.confPath,
-                                          confFilePath: message.confFilePath,
-                                          confJSON: message.confJSON) {
-            result = value
-        }
-        return result
-	}
+        await metaTask.start(message.path,
+                             confPath: message.confPath,
+                             confFilePath: message.confFilePath,
+                             confJSON: message.confJSON)
+    }
 
 	@MainActor
 	func stopMeta() async {
