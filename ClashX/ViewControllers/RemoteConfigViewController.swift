@@ -157,25 +157,33 @@ extension RemoteConfigViewController {
     func requestUpdate(config: RemoteConfigModel) {
         guard !config.updating else { return }
         config.updating = true
-        Task { [weak self, weak config] in
-            guard let self, let config else { return }
+        Task { @MainActor [weak self, weak config] in
+            guard let config else { return }
             let errorString = await RemoteConfigManager.updateConfig(config: config)
-            await handleRequestUpdateCompletion(for: config, errorString: errorString)
+            config.updating = false
+            guard RemoteConfigManager.shared.configs.contains(where: { $0 === config }) else { return }
+            if errorString == nil {
+                config.updateTime = Date()
+                RemoteConfigManager.shared.saveConfigs()
+            }
+
+            // Finish the update even if its window closed; only the visible UI owns dialogs or import activation.
+            if let self, self.isViewLoaded, self.view.window?.isVisible == true {
+                await self.handleVisibleUpdateCompletion(for: config, errorString: errorString)
+            } else if errorString == nil, config.name == ConfigManager.selectConfigName {
+                await ConfigReloadManager.shared.updateConfig(onlyIfSelected: config.name)
+            }
         }
     }
 
     @MainActor
-    private func handleRequestUpdateCompletion(for config: RemoteConfigModel, errorString: String?) async {
-        config.updating = false
+    private func handleVisibleUpdateCompletion(for config: RemoteConfigModel, errorString: String?) async {
         if let errorString = errorString {
             let alert = NSAlert()
             alert.messageText = errorString
             alert.alertStyle = .warning
             alert.runModal()
         } else {
-            config.updateTime = Date()
-            RemoteConfigManager.shared.saveConfigs()
-
             if latestAddedConfig === config {
                 // Switch to a newly imported profile once, not on every later refresh.
                 latestAddedConfig = nil
