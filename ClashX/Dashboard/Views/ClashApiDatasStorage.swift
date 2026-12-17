@@ -11,6 +11,7 @@ import CocoaLumberjackSwift
 @MainActor
 class ClashApiDatasStorage: NSObject, ObservableObject {
 	private static let memoryFormatter = ByteCountFormatter()
+	private static let maxLogEntries = 1_000
 	
 	@Published var overviewData = ClashOverviewData()
 	
@@ -80,6 +81,10 @@ extension ClashApiDatasStorage: ApiRequestStreamDelegate {
 
 	func enqueueLog(level: String, log: String) {
 		pendingLogs.append((level: level, log: log))
+		// Drop obsolete rows in batches rather than shifting an array per incoming line.
+		if pendingLogs.count >= 2 * Self.maxLogEntries {
+			pendingLogs.removeFirst(pendingLogs.count - Self.maxLogEntries)
+		}
 	}
 
 	func flushPendingUpdates() {
@@ -90,12 +95,11 @@ extension ClashApiDatasStorage: ApiRequestStreamDelegate {
 		}
 
 		if !pendingLogs.isEmpty {
-			logStorage.logs.append(contentsOf: pendingLogs.map { .init(level: $0.level, log: $0.log) })
+			let newLogs = pendingLogs.suffix(Self.maxLogEntries)
+				.map { ClashLogStorage.ClashLog(level: $0.level, log: $0.log) }
+			let remaining = Self.maxLogEntries - newLogs.count
+			logStorage.logs = Array(logStorage.logs.suffix(remaining)) + newLogs
 			pendingLogs.removeAll(keepingCapacity: true)
-
-			if logStorage.logs.count > 1000 {
-				logStorage.logs.removeFirst(100)
-			}
 		}
 
 		// Sync history straight from the store; all sampling happens there.
