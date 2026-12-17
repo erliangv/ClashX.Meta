@@ -13,6 +13,5 @@ protocol StatusItemViewProtocol: AnyObject {
     var statusItem: NSStatusItem? { get }
     func updateViewStatus(enableProxy: Bool)
     func updateSpeedLabel(up: Int, down: Int)
-    func showSpeedContainer(show: Bool)
-    func updateSize(_ statusItem: NSStatusItem?, showSpeed: Bool)
+    func setSpeedVisible(_ show: Bool)
 }

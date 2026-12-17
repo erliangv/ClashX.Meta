@@ -204,8 +204,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .bind { [weak self] show in
                 guard let self = self else { return }
                 self.showNetSpeedIndicatorMenuItem.state = (show ?? true) ? .on : .off
-                self.statusItemView.updateSize(self.statusItem, showSpeed: show ?? true)
-                self.statusItemView.showSpeedContainer(show: show ?? true)
+                self.statusItemView.setSpeedVisible(show ?? true)
             }.disposed(by: disposeBag)
 
         statusItemView.updateViewStatus(enableProxy: ProxyManager.shared.isIconActive)

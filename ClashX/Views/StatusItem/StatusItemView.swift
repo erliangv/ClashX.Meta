@@ -51,7 +51,7 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
         button.subviews.filter { $0 is StatusItemView }.forEach { $0.removeFromSuperview() }
         button.addSubview(view)
         button.image = NSImage()
-        view.updateViewStatus(enableProxy: false)
+        view.needsDisplay = true
         return view
     }
 
@@ -138,32 +138,32 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
         return height
     }
 
-    func updateSize(_ statusItem: NSStatusItem?, showSpeed: Bool) {
-        let width = showSpeed ? statusItemLengthWithSpeed : statusItemLengthWithoutSpeed
+    func setSpeedVisible(_ show: Bool) {
+        let width = show ? statusItemLengthWithSpeed : statusItemLengthWithoutSpeed
         let newLength = max(width, 1)
-        guard frame.width != width || statusItem?.length != newLength else { return }
-        frame = NSRect(x: 0, y: 0, width: width, height: Self.itemHeight)
-        statusItem?.length = newLength
-        display()
+        let changed = showSpeed != show
+        showSpeed = show
+        if frame.width != width || statusItem?.length != newLength {
+            frame = NSRect(x: 0, y: 0, width: width, height: Self.itemHeight)
+            statusItem?.length = newLength
+            needsDisplay = true
+        } else if changed {
+            needsDisplay = true
+        }
     }
 
     func updateViewStatus(enableProxy: Bool) {
+        guard self.enableProxy != enableProxy else { return }
         self.enableProxy = enableProxy
-        display()
+        needsDisplay = true
     }
 
     func updateSpeedLabel(up: Int, down: Int) {
-        guard showSpeed else { return }
         let upText = SpeedUtils.getSpeedString(for: up)
         let downText = SpeedUtils.getSpeedString(for: down)
         guard upText != self.upText || downText != self.downText else { return }
         self.upText = upText
         self.downText = downText
-        display()
-    }
-
-    func showSpeedContainer(show: Bool) {
-        showSpeed = show
-        display()
+        if showSpeed { needsDisplay = true }
     }
 }
