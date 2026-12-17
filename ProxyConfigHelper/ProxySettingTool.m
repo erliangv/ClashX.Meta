@@ -26,39 +26,50 @@
 
 // MARK: - Public
 
-- (void)enableProxyWithport:(int)port socksPort:(int)socksPort
+- (BOOL)enableProxyWithport:(int)port socksPort:(int)socksPort
                      pacUrl:(NSString *)pacUrl
             filterInterface:(BOOL)filterInterface
                  ignoreList:(NSArray<NSString *>*)ignoreList {
 
-    [self applySCNetworkSettingWithRef:^(SCPreferencesRef ref) {
+    return [self applySCNetworkSettingWithRef:^BOOL(SCPreferencesRef ref) {
+        __block BOOL staged = YES;
+        __block BOOL hasService = NO;
         [ProxySettingTool getDiviceListWithPrefRef:ref filterInterface:filterInterface devices:^(NSString *key, NSDictionary *dict) {
-            [self enableProxySettings:ref interface:key port:port socksPort:socksPort ignoreList:ignoreList pac:pacUrl];
+            hasService = YES;
+            staged = [self enableProxySettings:ref interface:key port:port socksPort:socksPort ignoreList:ignoreList pac:pacUrl] && staged;
         }];
+        return staged && hasService;
     }];
 }
 
-- (void)disableProxyWithfilterInterface:(BOOL)filterInterface {
-    [self applySCNetworkSettingWithRef:^(SCPreferencesRef ref) {
+- (BOOL)disableProxyWithfilterInterface:(BOOL)filterInterface {
+    return [self applySCNetworkSettingWithRef:^BOOL(SCPreferencesRef ref) {
+        __block BOOL staged = YES;
+        __block BOOL hasService = NO;
         [ProxySettingTool getDiviceListWithPrefRef:ref filterInterface:filterInterface devices:^(NSString *key, NSDictionary *dict) {
-            [self disableProxySetting:ref interface:key];
+            hasService = YES;
+            staged = [self disableProxySetting:ref interface:key] && staged;
         }];
+        return staged && hasService;
     }];
 }
 
-- (void)restoreProxySetting:(NSDictionary *)savedInfo
+- (BOOL)restoreProxySetting:(NSDictionary *)savedInfo
                 currentPort:(int)port
            currentSocksPort:(int)socksPort
             filterInterface:(BOOL)filterInterface{
-    [self applySCNetworkSettingWithRef:^(SCPreferencesRef ref) {
+    return [self applySCNetworkSettingWithRef:^BOOL(SCPreferencesRef ref) {
+        __block BOOL staged = YES;
+        __block BOOL hasService = NO;
         [ProxySettingTool getDiviceListWithPrefRef:ref filterInterface:filterInterface devices:^(NSString *key, NSDictionary *dict) {
+            hasService = YES;
             NSDictionary *proxySetting = savedInfo[key];
             if (![proxySetting isKindOfClass:[NSDictionary class]]) {
                 proxySetting = nil;
             }
             
             if (!proxySetting) {
-                [self disableProxySetting:ref interface:key];
+                staged = [self disableProxySetting:ref interface:key] && staged;
                 return;
             }
             
@@ -81,13 +92,14 @@
             ![proxySetting[(__bridge NSString *)kCFNetworkProxiesProxyAutoConfigEnable] boolValue];
 
             if (shouldIgnoreAndReset) {
-                [self disableProxySetting:ref interface:key];
+                staged = [self disableProxySetting:ref interface:key] && staged;
                 return;
             }
             
-            [self setProxyConfig:ref interface:key proxySetting:proxySetting];
+            staged = [self setProxyConfig:ref interface:key proxySetting:proxySetting] && staged;
             
         }];
+        return staged && hasService;
     }];
 }
 
@@ -168,7 +180,7 @@
             (NSString *)kSCEntNetProxies];
 }
 
-- (void)enableProxySettings:(SCPreferencesRef)prefs
+- (BOOL)enableProxySettings:(SCPreferencesRef)prefs
                   interface:(NSString *)interfaceKey
                        port:(int) port
                   socksPort:(int) socksPort
@@ -176,21 +188,21 @@
                         pac:(NSString *)pac {
     
     NSDictionary *proxySettings = [self getProxySetting:YES port:port socksPort:socksPort pac:pac ignoreList:ignoreList];
-    [self setProxyConfig:prefs interface:interfaceKey proxySetting:proxySettings];
+    return [self setProxyConfig:prefs interface:interfaceKey proxySetting:proxySettings];
     
 }
 
-- (void)disableProxySetting:(SCPreferencesRef)prefs
+- (BOOL)disableProxySetting:(SCPreferencesRef)prefs
                   interface:(NSString *)interfaceKey {
     NSDictionary *proxySettings = [self getProxySetting:NO port:0 socksPort:0 pac:nil ignoreList:@[]];
-    [self setProxyConfig:prefs interface:interfaceKey proxySetting:proxySettings];
+    return [self setProxyConfig:prefs interface:interfaceKey proxySetting:proxySettings];
 }
 
-- (void)setProxyConfig:(SCPreferencesRef)prefs
+- (BOOL)setProxyConfig:(SCPreferencesRef)prefs
              interface:(NSString *)interfaceKey
           proxySetting:(NSDictionary *)proxySettings {
     NSString *path = [self proxySettingPathWithInterface:interfaceKey];
-    SCPreferencesPathSetValue(prefs,
+    return SCPreferencesPathSetValue(prefs,
                               (__bridge CFStringRef)path,
                               (__bridge CFDictionaryRef)proxySettings);
 }
@@ -211,17 +223,17 @@
     }
 }
 
-- (void)applySCNetworkSettingWithRef:(void(^)(SCPreferencesRef))callback {
+- (BOOL)applySCNetworkSettingWithRef:(BOOL(^)(SCPreferencesRef))callback {
     SCPreferencesRef ref = SCPreferencesCreateWithAuthorization(nil, CFSTR("com.metacubex.ClashX.ProxyConfigHelper.config"), nil, self.authRef);
     if (!ref) {
-        return;
+        return NO;
     }
-    callback(ref);
-    
-    SCPreferencesCommitChanges(ref);
-    SCPreferencesApplyChanges(ref);
+
+    // Never apply partially staged changes, or report a commit/apply failure as success.
+    BOOL succeeded = callback(ref) && SCPreferencesCommitChanges(ref) && SCPreferencesApplyChanges(ref);
     SCPreferencesSynchronize(ref);
     CFRelease(ref);
+    return succeeded;
 }
 
 - (AuthorizationFlags)authFlags {

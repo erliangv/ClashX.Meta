@@ -174,30 +174,29 @@ private extension ProxyConfigHelper {
 	@MainActor
 	func enableProxy(_ message: ProxyConfigHelperMessages.EnableProxy) -> String? {
 		let tool = ProxySettingTool()
-		tool.enableProxyWithport(Int32(message.port),
+		let changed = tool.enableProxyWithport(Int32(message.port),
 		                         socksPort: Int32(message.socksPort),
 		                         pacUrl: message.pac ?? "",
 		                         filterInterface: message.filterInterface,
 		                         ignoreList: message.ignoreList)
-		return nil
+		return changed ? nil : "Could not apply system proxy settings."
 	}
 
 	@MainActor
 	func disableProxy(_ message: ProxyConfigHelperMessages.DisableProxy) -> String? {
 		let tool = ProxySettingTool()
-		tool.disableProxyWithfilterInterface(message.filterInterface)
-		return nil
+		return tool.disableProxyWithfilterInterface(message.filterInterface) ? nil : "Could not disable system proxy settings."
 	}
 
 	@MainActor
 	func restoreProxy(_ message: ProxyConfigHelperMessages.RestoreProxy) throws -> String? {
 		let info = try message.info.dictionary()
 		let tool = ProxySettingTool()
-		tool.restoreProxySetting(info,
+		let restored = tool.restoreProxySetting(info,
 		                        currentPort: Int32(message.currentPort),
 		                        currentSocksPort: Int32(message.socksPort),
 		                        filterInterface: message.filterInterface)
-		return nil
+		return restored ? nil : "Could not restore system proxy settings."
 	}
 
 	@MainActor

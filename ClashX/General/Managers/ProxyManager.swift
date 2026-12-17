@@ -189,7 +189,10 @@ final class ProxyManager: NSObject {
             newIntent.systemProxyEnabled = true
             setIntent(newIntent)
         } else {
-            _ = await disableSystemProxy(force: true)
+            guard await disableSystemProxy(force: true) else {
+                notifyStateChanged()
+                return
+            }
             var newIntent = userIntent
             newIntent.systemProxyEnabled = false
             setIntent(newIntent)
@@ -326,7 +329,7 @@ final class ProxyManager: NSObject {
                     filterInterface: Settings.filterInterface)
                 if let error = try await PrivilegedHelperManager.shared.request(message) {
                     Logger.log("restoreSystemProxy \(error), fallback to disable", level: .error)
-                    try? await sendDisableProxy()
+                    guard await sendDisableProxy() else { return false }
                     // XPC fail: keep savedProxyInfo for next attempt
                 } else {
                     Logger.log("restoreSystemProxy done", level: .debug)
@@ -335,19 +338,26 @@ final class ProxyManager: NSObject {
             } catch {
                 Logger.log("savedProxyInfo invalid, fallback to disable", level: .error)
                 savedProxyInfo = nil   // corrupted; clear to avoid repeated failure
-                try? await sendDisableProxy()
+                guard await sendDisableProxy() else { return false }
             }
         } else {
-            try? await sendDisableProxy()
+            guard await sendDisableProxy() else { return false }
         }
         runtimeState.systemProxyActive = false
         return true
     }
 
-    private func sendDisableProxy() async throws {
+    private func sendDisableProxy() async -> Bool {
         let message = ProxyConfigHelperMessages.DisableProxy(filterInterface: Settings.filterInterface)
-        if let error = try await PrivilegedHelperManager.shared.request(message) {
-            Logger.log("disableSystemProxy \(error)", level: .error)
+        do {
+            if let error = try await PrivilegedHelperManager.shared.request(message) {
+                Logger.log("disableSystemProxy \(error)", level: .error)
+                return false
+            }
+            return true
+        } catch {
+            Logger.log("disableSystemProxy failed: \(error)", level: .error)
+            return false
         }
     }
 
