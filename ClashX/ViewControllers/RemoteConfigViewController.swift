@@ -65,7 +65,11 @@ class RemoteConfigViewController: NSViewController {
     }
 
     @IBAction func actionDelete(_ sender: Any) {
-        RemoteConfigManager.shared.configs.safeRemove(at: tableView.selectedRow)
+        let index = tableView.selectedRow
+        if let model = RemoteConfigManager.shared.configs[safe: index], latestAddedConfig === model {
+            latestAddedConfig = nil
+        }
+        RemoteConfigManager.shared.configs.safeRemove(at: index)
         tableView.reloadData()
         updateButtonStatus()
     }
@@ -172,10 +176,12 @@ extension RemoteConfigViewController {
             config.updateTime = Date()
             RemoteConfigManager.shared.saveConfigs()
 
-            if config == latestAddedConfig {
+            if latestAddedConfig === config {
+                // Switch to a newly imported profile once, not on every later refresh.
+                latestAddedConfig = nil
                 await ConfigReloadManager.shared.updateConfig(configName: config.name)
             } else if config.name == ConfigManager.selectConfigName {
-                await ConfigReloadManager.shared.updateConfig()
+                await ConfigReloadManager.shared.updateConfig(onlyIfSelected: config.name)
             }
         }
         tableView.reloadDataKeepingSelection()
