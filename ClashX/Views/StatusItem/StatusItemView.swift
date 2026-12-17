@@ -17,6 +17,9 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     private var upText: String = SpeedUtils.getSpeedString(for: 0)
     private var downText: String = SpeedUtils.getSpeedString(for: 0)
     private var showSpeed: Bool = true
+    private var hideIconWithSpeed = Settings.hideStatusBarIconWithSpeed
+
+    private var showsIcon: Bool { !showSpeed || !hideIconWithSpeed }
     private var enableProxy: Bool = false
 
     private var textHeight: CGFloat?
@@ -28,8 +31,11 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     private lazy var iconImage: NSImage = StatusItemTool.menuImage
 
     private let fixedTextWidth: CGFloat
-    private let statusItemLengthWithSpeed: CGFloat
-    private let statusItemLengthWithoutSpeed: CGFloat
+    private var presentationWidth: CGFloat {
+        let content = (showsIcon ? Self.iconSize : 0) + (showSpeed ? fixedTextWidth : 0)
+        // Keep the native button clickable in every mode, even with a tiny font.
+        return max(Self.itemHeight, Self.horizontalPadding * 2 + content)
+    }
 
     private static func measuredFixedTextWidth() -> CGFloat {
         ceil(("1000.0MB/s" as NSString).size(withAttributes: [.font: StatusItemTool.font]).width)
@@ -37,7 +43,7 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
 
     static func create() async -> StatusItemView {
         let view = StatusItemView(frame: .zero)
-        let length = view.statusItemLengthWithSpeed
+        let length = view.presentationWidth
         view.frame = NSRect(x: 0, y: 0, width: length, height: Self.itemHeight)
         let statusItem = NSStatusBar.system.statusItem(withLength: length)
         view.statusItem = statusItem
@@ -68,10 +74,7 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     }
 
     override init(frame frameRect: NSRect) {
-        let fixedTextWidth = Self.measuredFixedTextWidth()
-        self.fixedTextWidth = fixedTextWidth
-        self.statusItemLengthWithSpeed = Self.horizontalPadding * 2 + Self.iconSize + fixedTextWidth
-        self.statusItemLengthWithoutSpeed = Self.horizontalPadding * 2 + Self.iconSize
+        self.fixedTextWidth = Self.measuredFixedTextWidth()
         super.init(frame: frameRect)
     }
 
@@ -93,17 +96,19 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
 
         let sharedColor = enableProxy ? NSColor.labelColor : NSColor.labelColor.withSystemEffect(.disabled)
 
-        let iconRect = CGRect(
-            x: Self.horizontalPadding,
-            y: floor((bounds.height - Self.iconSize) * 0.5),
-            width: Self.iconSize,
-            height: Self.iconSize
-        )
-        NSGraphicsContext.saveGraphicsState()
-        sharedColor.set()
-        iconRect.fill()
-        iconImage.draw(in: iconRect, from: .zero, operation: .destinationIn, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsState()
+        if showsIcon {
+            let iconRect = CGRect(
+                x: Self.horizontalPadding,
+                y: floor((bounds.height - Self.iconSize) * 0.5),
+                width: Self.iconSize,
+                height: Self.iconSize
+            )
+            NSGraphicsContext.saveGraphicsState()
+            sharedColor.set()
+            iconRect.fill()
+            iconImage.draw(in: iconRect, from: .zero, operation: .destinationIn, fraction: 1.0)
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
         guard showSpeed else { return }
 
@@ -139,17 +144,24 @@ final class StatusItemView: NSView, StatusItemViewProtocol {
     }
 
     func setSpeedVisible(_ show: Bool) {
-        let width = show ? statusItemLengthWithSpeed : statusItemLengthWithoutSpeed
-        let newLength = max(width, 1)
-        let changed = showSpeed != show
+        guard showSpeed != show else { return }
         showSpeed = show
-        if frame.width != width || statusItem?.length != newLength {
+        updatePresentation()
+    }
+
+    func setIconHiddenWithSpeed(_ hide: Bool) {
+        guard hideIconWithSpeed != hide else { return }
+        hideIconWithSpeed = hide
+        if showSpeed { updatePresentation() }
+    }
+
+    private func updatePresentation() {
+        let width = presentationWidth
+        if frame.width != width || statusItem?.length != width {
             frame = NSRect(x: 0, y: 0, width: width, height: Self.itemHeight)
-            statusItem?.length = newLength
-            needsDisplay = true
-        } else if changed {
-            needsDisplay = true
+            statusItem?.length = width
         }
+        needsDisplay = true
     }
 
     func updateViewStatus(enableProxy: Bool) {

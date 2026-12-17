@@ -9,14 +9,21 @@
 import Cocoa
 
 enum ConnectionManager {
-    static func closeConnection(for group: String) async {
+    // Existing flows keep their old route until reconnecting. Opt in explicitly
+    // rather than silently changing how a switch applies to existing sessions.
+    @UserDefault("keepConnectionsOnRoutingChanges", defaultValue: false)
+    static var keepConnectionsOnRoutingChanges: Bool
+
+    static func closeConnectionsAfterProxyChange(for group: String) async {
+        guard !keepConnectionsOnRoutingChanges else { return }
         let conns = await ApiRequest.getConnections()
         for conn in conns where conn.chains.contains(group) {
             await ApiRequest.closeConnection(conn.id)
         }
     }
 
-    static func closeAllConnection() async {
+    static func closeConnectionsAfterConfigChange() async {
+        guard !keepConnectionsOnRoutingChanges else { return }
         await ApiRequest.closeAllConnection()
     }
 }

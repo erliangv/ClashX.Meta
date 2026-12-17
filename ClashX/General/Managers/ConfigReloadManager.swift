@@ -235,7 +235,7 @@ final class ConfigReloadManager {
 
     func selectOutBoundModeWithMenory() async {
         _ = await ApiRequest.updateOutBoundMode(mode: ConfigOverride.shared.mode ?? .rule)
-        await ConnectionManager.closeAllConnection()
+        await ConnectionManager.closeConnectionsAfterConfigChange()
         await syncConfig()
     }
 

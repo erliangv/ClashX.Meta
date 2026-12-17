@@ -98,6 +98,9 @@ enum Settings {
     @UserDefault("kBuiltInApiMode", defaultValue: true)
     static var builtInApiMode: Bool
 
+    @UserDefault("hideStatusBarIconWithSpeed", defaultValue: false)
+    static var hideStatusBarIconWithSpeed: Bool
+
     static let disableShowCurrentProxyInMenu = !AppDelegate.isAboveMacOS14
 
     static let defaultBenchmarkUrl = "http://cp.cloudflare.com/generate_204"

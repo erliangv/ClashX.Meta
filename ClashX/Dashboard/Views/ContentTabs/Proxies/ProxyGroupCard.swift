@@ -266,7 +266,7 @@ struct ProxyGroupCard: View {
 		isUpdatingSelect = false
 		guard success else { return }
 		ConfigManager.recordProxySelection(group: proxyGroup.name, selected: name)
-		await ConnectionManager.closeConnection(for: proxyGroup.name)
+		await ConnectionManager.closeConnectionsAfterProxyChange(for: proxyGroup.name)
 		proxyGroup.now = name
 	}
 }

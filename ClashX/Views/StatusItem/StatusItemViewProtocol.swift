@@ -14,4 +14,5 @@ protocol StatusItemViewProtocol: AnyObject {
     func updateViewStatus(enableProxy: Bool)
     func updateSpeedLabel(up: Int, down: Int)
     func setSpeedVisible(_ show: Bool)
+    func setIconHiddenWithSpeed(_ hide: Bool)
 }

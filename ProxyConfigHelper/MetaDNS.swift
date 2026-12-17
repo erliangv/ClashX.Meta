@@ -12,8 +12,21 @@ import SystemConfiguration
 class MetaDNS: NSObject {
 	private var customDNS = "8.8.8.8"
 
-	static let savedDNSKey = "ProxyConfigHelper.SavedSystemDNSs"
-    var savedDNS = [String: [String]]()
+    static let savedDNSKey = "ProxyConfigHelper.SavedSystemDNSs"
+    private static let ownershipKey = "ProxyConfigHelper.DNSOwnership.v1"
+
+    struct DNSOwnership: Codable, Equatable {
+        var lastWritten: [String]
+        var needsApply: Bool
+    }
+
+    private struct PersistedOwnership: Codable {
+        let originalSnapshot: Data
+        let services: [String: DNSOwnership]
+    }
+
+    private var savedDNS = [String: [String]]()
+    private var ownership = [String: DNSOwnership]()
     private let authRef: AuthorizationRef?
 
     override init() {
@@ -31,10 +44,16 @@ class MetaDNS: NSObject {
         }
 
 
-		if let data = UserDefaults.standard.data(forKey: MetaDNS.savedDNSKey),
-		   let saved = try? JSONDecoder().decode([String: [String]].self, from: data) {
-			self.savedDNS = saved
-		}
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Self.savedDNSKey),
+           let saved = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            savedDNS = saved
+            if let ownershipData = defaults.data(forKey: Self.ownershipKey),
+               let previous = try? JSONDecoder().decode(PersistedOwnership.self, from: ownershipData),
+               previous.originalSnapshot == data {
+                ownership = previous.services.filter { saved[$0.key] != nil }
+            }
+        }
 
         // A failed authorization disables DNS writes, not the XPC service.
         if authErr != noErr, let auth {
@@ -56,7 +75,7 @@ class MetaDNS: NSObject {
 	}
 
     enum DNSPreferencesError: LocalizedError {
-        case unavailable, busy, servicesUnavailable, invalidConfiguration, stage, commit, apply
+        case unavailable, busy, servicesUnavailable, invalidConfiguration, snapshot, stage, commit, apply
 
         var errorDescription: String? {
             switch self {
@@ -64,6 +83,7 @@ class MetaDNS: NSObject {
             case .busy: return "DNS settings are currently locked."
             case .servicesUnavailable: return "Could not find every affected network service in the current network location."
             case .invalidConfiguration: return "Could not read a network service’s DNS settings."
+            case .snapshot: return "Could not save the DNS recovery snapshot."
             case .stage: return "Could not stage DNS changes."
             case .commit: return "Could not save DNS changes."
             case .apply: return "Could not apply DNS changes."
@@ -71,29 +91,98 @@ class MetaDNS: NSObject {
         }
     }
 
+    private func persistSnapshot(
+        _ original: [String: [String]],
+        ownership: [String: DNSOwnership]
+    ) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(original)
+        let ownershipData = try encoder.encode(PersistedOwnership(originalSnapshot: data, services: ownership))
+        let defaults = UserDefaults.standard
+        // Keep the original key and format readable by a downgraded helper.
+        // A torn write or changed legacy snapshot must not grant ownership.
+        if original.isEmpty {
+            defaults.removeObject(forKey: Self.ownershipKey)
+            defaults.removeObject(forKey: Self.savedDNSKey)
+        } else {
+            defaults.set(data, forKey: Self.savedDNSKey)
+            defaults.set(ownershipData, forKey: Self.ownershipKey)
+        }
+        guard defaults.synchronize() else { throw DNSPreferencesError.snapshot }
+        savedDNS = original
+        self.ownership = ownership
+    }
+
+    struct EnablePlan {
+        var originals: [String: [String]]
+        var ownership: [String: DNSOwnership]
+        var changes = [String: [String]]()
+        var needsApply = false
+    }
+
+    static func planEnable(
+        originals: [String: [String]],
+        ownership: [String: DNSOwnership],
+        current: [String: [String]],
+        requested: [String]
+    ) -> EnablePlan {
+        var plan = EnablePlan(originals: originals, ownership: ownership)
+        for (id, value) in current {
+            if let original = originals[id] {
+                if let owned = ownership[id] {
+                    // Preserve the first original on a replacement of a known write.
+                    guard value == owned.lastWritten else {
+                        plan.ownership.removeValue(forKey: id)
+                        continue
+                    }
+                    plan.needsApply = plan.needsApply || owned.needsApply
+                } else {
+                    // An old backup alone is not proof of what the helper wrote.
+                    // Retry only if the service is still at its recorded baseline.
+                    guard value == original else { continue }
+                }
+            } else {
+                // Matching an override by chance does not make it ours.
+                guard value != requested else { continue }
+                plan.originals[id] = value
+            }
+            if value != requested { plan.changes[id] = requested }
+        }
+        return plan
+    }
+
     @discardableResult
     func hijackDNS() throws -> Bool {
         try withLockedPreferences { preferences in
             let protocols = try dnsProtocols(in: preferences, required: nil)
-            var originalDNS = savedDNS
-            var changes = [String: [String]]()
-            for (id, service) in protocols {
-                let current = try Self.configuredDNS(in: service.configuration)
-                guard current != [customDNS] else { continue }
-                originalDNS[id] = current
-                changes[id] = [customDNS]
+            let current = try protocols.mapValues { try Self.configuredDNS(in: $0.configuration) }
+            let plan = Self.planEnable(originals: savedDNS, ownership: ownership, current: current,
+                                       requested: [customDNS])
+            if plan.originals != savedDNS || plan.ownership != ownership {
+                try persistSnapshot(plan.originals, ownership: plan.ownership)
             }
-            guard !changes.isEmpty else { return false }
-
-            // Persist the complete snapshot before making any changes. Services
-            // from another network location must not be dropped on a new enable.
-            let data = try JSONEncoder().encode(originalDNS)
-            UserDefaults.standard.set(data, forKey: Self.savedDNSKey)
-            savedDNS = originalDNS
-            try Self.writeChanges(changes,
+            guard !plan.changes.isEmpty || plan.needsApply else { return false }
+            try Self.writeChanges(plan.changes,
                                   stage: { try Self.stageDNS($1, for: $0, in: protocols) },
-                                  commit: { try Self.commit(preferences) },
-                                  apply: { try Self.apply(preferences) })
+                                  commit: {
+                                      try Self.commit(preferences)
+                                      var committed = self.ownership
+                                      for (id, dns) in plan.changes {
+                                          committed[id] = DNSOwnership(lastWritten: dns, needsApply: true)
+                                      }
+                                      try self.persistSnapshot(plan.originals, ownership: committed)
+                                  },
+                                  apply: { try Self.apply(preferences) },
+                                  applyIfUnchanged: plan.needsApply)
+
+            var confirmed = ownership
+            for id in current.keys {
+                if let entry = confirmed[id], entry.needsApply {
+                    confirmed[id]?.needsApply = false
+                }
+            }
+            if confirmed != ownership { try persistSnapshot(savedDNS, ownership: confirmed) }
             return true
         }
     }
@@ -102,57 +191,43 @@ class MetaDNS: NSObject {
     func revertDNS() throws -> Bool {
         guard !savedDNS.isEmpty else { return false }
 
-        var remainingSnapshot = savedDNS
-        let restored = try withLockedPreferences { preferences in
-            let protocols = try dnsProtocols(in: preferences, required: Set(remainingSnapshot.keys))
-            return try Self.restoreSnapshot(
-                &remainingSnapshot,
-                appliedDNS: [customDNS],
-                read: { id in
-                    guard let service = protocols[id] else { throw DNSPreferencesError.servicesUnavailable }
-                    return try Self.configuredDNS(in: service.configuration)
-                },
-                stage: { try Self.stageDNS($1, for: $0, in: protocols) },
-                commit: { try Self.commit(preferences) },
-                apply: { try Self.apply(preferences) }
-            )
+        return try withLockedPreferences { preferences in
+            let protocols = try dnsProtocols(in: preferences, required: Set(savedDNS.keys))
+            let current = try protocols.mapValues { try Self.configuredDNS(in: $0.configuration) }
+            let plan = Self.planRestore(originals: savedDNS, ownership: ownership, current: current)
+            try Self.writeChanges(plan.changes,
+                                  stage: { try Self.stageDNS($1, for: $0, in: protocols) },
+                                  commit: { try Self.commit(preferences) },
+                                  apply: { try Self.apply(preferences) },
+                                  applyIfUnchanged: plan.needsApply)
+            // A failed read, stage, commit or apply retains both snapshots.
+            if plan.originals != savedDNS || plan.ownership != ownership {
+                try persistSnapshot(plan.originals, ownership: plan.ownership)
+            }
+            return plan.needsApply || !plan.changes.isEmpty
         }
-
-        // A failed read, stage, commit or apply never reaches this point.
-        savedDNS = remainingSnapshot
-        UserDefaults.standard.removeObject(forKey: Self.savedDNSKey)
-        return restored
     }
 
-    static func restoreSnapshot(
-        _ snapshot: inout [String: [String]],
-        appliedDNS: [String],
-        read: (String) throws -> [String],
-        stage: (String, [String]) throws -> Void,
-        commit: () throws -> Void,
-        apply: () throws -> Void
-    ) throws -> Bool {
-        guard !snapshot.isEmpty else { return false }
-
-        var changes = [String: [String]]()
-        var requiresApply = false
-        for id in snapshot.keys.sorted() {
-            guard let original = snapshot[id] else { continue }
-            let current = try read(id)
-            if current == original {
-                // A previous commit may have succeeded and its apply failed.
-                // Confirm apply even if the persisted value is already restored.
-                requiresApply = true
-            } else if current == appliedDNS {
-                changes[id] = original
+    static func planRestore(
+        originals: [String: [String]],
+        ownership: [String: DNSOwnership],
+        current: [String: [String]]
+    ) -> EnablePlan {
+        var plan = EnablePlan(originals: originals, ownership: ownership)
+        for (id, original) in originals {
+            guard let value = current[id] else { continue }
+            if value == original {
+                // A previous restore commit may have succeeded before apply failed.
+                plan.needsApply = plan.needsApply || ownership[id] != nil
+            } else {
+                guard let owned = ownership[id] else { continue }
+                if value == owned.lastWritten { plan.changes[id] = original }
+                // A differing value belongs to another writer; never restore over it.
             }
-            // Otherwise something else owns this service's DNS. Leave it alone.
+            plan.originals.removeValue(forKey: id)
+            plan.ownership.removeValue(forKey: id)
         }
-
-        try writeChanges(changes, stage: stage, commit: commit, apply: apply,
-                         applyIfUnchanged: requiresApply)
-        snapshot.removeAll()
-        return requiresApply || !changes.isEmpty
+        return plan
     }
 
     private static func writeChanges(

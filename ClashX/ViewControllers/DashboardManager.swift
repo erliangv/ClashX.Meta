@@ -60,6 +60,14 @@ class DashboardManager: NSObject {
 }
 
 extension DashboardManager {
+    @MainActor
+    func showNativePage(_ tab: SidebarItem) {
+        showSwiftUIWindow(nil)
+        if let nativeDashboard = dashboardWindowController?.window?.contentViewController as? DashboardSplitViewController {
+            nativeDashboard.dashboardModel.chromeState.selection = tab
+        }
+    }
+
 	func showSwiftUIWindow(_ sender: NSMenuItem?) {
 		if dashboardWindowController == nil {
 			dashboardWindowController = DashboardWindowController.create()

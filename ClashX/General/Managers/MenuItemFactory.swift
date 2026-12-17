@@ -550,7 +550,7 @@ extension MenuItemFactory {
 
             ConfigManager.recordProxySelection(group: proxyGroup, selected: proxyName)
 
-            await ConnectionManager.closeConnection(for: proxyGroup)
+            await ConnectionManager.closeConnectionsAfterProxyChange(for: proxyGroup)
             await refreshQueue.request(.invalidate, perform: performProxyMenuRefresh)
         }
     }
@@ -559,7 +559,7 @@ extension MenuItemFactory {
     private static func selectConfig(named config: String) async {
         let err = await ConfigReloadManager.shared.updateConfig(configName: config, showNotification: false)
         if err == nil {
-            await ConnectionManager.closeAllConnection()
+            await ConnectionManager.closeConnectionsAfterConfigChange()
         }
     }
 

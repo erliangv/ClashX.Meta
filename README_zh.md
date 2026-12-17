@@ -24,6 +24,12 @@
 
 上游 macOS 应用可从 [ClashX.Meta 发布页](https://github.com/MetaCubeX/ClashX.Meta/releases) 下载。
 
+### 应用无法打开时
+
+先区分 macOS 安全提示、应用启动即退出、以及应用已打开但显示 **API Connect Error**。反馈时请提供提示原文、macOS 版本和构建号、Intel 或 Apple 芯片、应用版本和构建号、下载来源及压缩包 SHA-256。启动即退出时，如「控制台」有对应的应用崩溃报告，请附上；控制器连接失败时，请附相关日志并说明选的是本地还是远程控制器。分享前请删去密码、订阅地址、令牌及个人路径。
+
+本分支目前的 ZIP 发布流程不会向 Apple 提交公证。Sparkle 更新签名和 Gatekeeper 校验不是一回事。如果 macOS 拦截安装包，请保留系统安全保护，并先向发布者核实来源。
+
 ## 构建
 
 - 安装 GH
@@ -89,6 +95,12 @@
   ```
   clashmeta://update-config
   ```
+
+- 直达原生仪表盘页面（不改变默认面板设置）：
+  ```
+  clashmeta://dashboard?tab=connections
+  ```
+  页面标识：`overview`、`proxies`、`rules`、`connections`、`config`、`logs`。
 
 ## FAQ
 

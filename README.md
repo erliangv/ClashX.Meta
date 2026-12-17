@@ -26,6 +26,12 @@ This fork requires **macOS 13 Ventura or later**. The current builds do not run 
 
 Download the upstream macOS app from [ClashX.Meta releases](https://github.com/MetaCubeX/ClashX.Meta/releases).
 
+### If the app does not open
+
+Distinguish a macOS security warning, an app that quits immediately, and an app that opens but reports **API Connect Error**. When reporting the problem, include the exact message, macOS version/build, Intel or Apple silicon, app version/build, and the download source and archive SHA-256. For an immediate exit, attach the relevant app crash report from Console if available. For a controller connection error, include the relevant log excerpt and whether the selected controller is local or remote. Remove passwords, subscription URLs, tokens, and personal paths before sharing logs.
+
+The fork’s current ZIP workflow does not submit builds to Apple for notarization. Sparkle update signing is separate and does not satisfy Gatekeeper. If macOS blocks an archive, keep system protections enabled and verify its source with the publisher before proceeding.
+
 ## Build
 
 - Install GH
@@ -93,6 +99,12 @@ The legacy `clash://` and `clashx://` schemes remain supported, but macOS may ro
   ```
   clashmeta://update-config
   ```
+
+- Open a page in the native Dashboard (does not change the preferred Dashboard):
+  ```
+  clashmeta://dashboard?tab=connections
+  ```
+  Available pages: `overview`, `proxies`, `rules`, `connections`, `config`, `logs`.
 
 ## FAQ
 

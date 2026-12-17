@@ -7,7 +7,6 @@
 //
 
 import Cocoa
-import RxSwift
 
 class RemoteConfigViewController: NSViewController {
     @IBOutlet var tableView: NSTableView!
@@ -18,9 +17,34 @@ class RemoteConfigViewController: NSViewController {
 
     private var latestAddedConfig: RemoteConfigModel?
 
-    let disposeBag = DisposeBag()
+    private struct PendingImport {
+        let url: String
+        let name: String?
+    }
 
-    deinit {
+    private static var pendingImports: [PendingImport] = []
+    private static weak var visibleImportTarget: RemoteConfigViewController?
+    private static var isOpeningImportTarget = false
+    private var isEditingSubscription = false
+    private var importDeliveryScheduled = false
+
+    // Return false when the caller still needs to show the management window.
+    static func enqueueImport(url: String, name: String?) -> Bool {
+        pendingImports.append(PendingImport(url: url, name: name))
+        guard let target = visibleImportTarget, target.view.window?.isVisible == true else { return false }
+        target.schedulePendingImport()
+        return true
+    }
+
+    static func presentPendingImportIfNeeded(showWindow: () -> Void) {
+        guard !pendingImports.isEmpty, !isOpeningImportTarget else { return }
+        if let target = visibleImportTarget, target.view.window?.isVisible == true {
+            target.schedulePendingImport()
+            return
+        }
+        // Multiple links can arrive while AppKit is still showing the first window.
+        isOpeningImportTarget = true
+        showWindow()
     }
 
     override func viewDidLoad() {
@@ -29,16 +53,34 @@ class RemoteConfigViewController: NSViewController {
         configureTableColumns()
         updateButtonStatus()
         tableView.doubleAction = #selector(tableViewDidDoubleClick(tableView:))
+    }
 
-        NotificationCenter.default
-            .rx.notification(Notification.Name("didGetUrl")).bind {
-                [weak self] note in
-                guard let self = self else { return }
-                guard let url = note.userInfo?["url"] as? String else { return }
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        Self.visibleImportTarget = self
+        Self.isOpeningImportTarget = false
+        schedulePendingImport()
+    }
 
-                let name = note.userInfo?["name"] as? String
-                self.showAdd(defaultUrl: url, name: name, allowAlt: true)
-            }.disposed(by: disposeBag)
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        if Self.visibleImportTarget === self {
+            Self.visibleImportTarget = nil
+        }
+    }
+
+    private func schedulePendingImport() {
+        guard !importDeliveryScheduled, !isEditingSubscription, !Self.pendingImports.isEmpty else { return }
+        importDeliveryScheduled = true
+        // Let presentation complete before opening the editor's modal loop.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.importDeliveryScheduled = false
+            guard Self.visibleImportTarget === self, self.view.window?.isVisible == true,
+                  !self.isEditingSubscription, !Self.pendingImports.isEmpty else { return }
+            let nextImport = Self.pendingImports.removeFirst()
+            self.showAdd(defaultUrl: nextImport.url, name: nextImport.name, allowAlt: true)
+        }
     }
 
     private func configureTableColumns() {
@@ -101,6 +143,13 @@ extension RemoteConfigViewController {
                  allowAlt: Bool = false,
                  ageSecretKey: String? = nil,
                  userAgent: String? = nil) {
+        guard !isEditingSubscription else { return }
+        isEditingSubscription = true
+        defer {
+            isEditingSubscription = false
+            schedulePendingImport()
+        }
+
         let alertView = NSAlert()
         alertView.addButton(withTitle: NSLocalizedString("OK", comment: ""))
         alertView.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))

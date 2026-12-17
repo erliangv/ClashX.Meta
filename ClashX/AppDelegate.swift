@@ -22,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private var statusMenuIsTracking = false
     @MainActor private var lastStatusMenuPadding: Bool?
     @MainActor private var statusMenuInitialized = false
+    @MainActor private var pendingDashboardTab: SidebarItem?
     @MainActor private var systemProxyMenuUpdateInFlight = false
     @MainActor private var allowLanMenuUpdateInFlight = false
 
@@ -36,6 +37,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @IBOutlet var proxyModeMenuItem: NSMenuItem!
     @IBOutlet var showNetSpeedIndicatorMenuItem: NSMenuItem!
+    @MainActor private lazy var hideStatusBarIconMenuItem: NSMenuItem = {
+        let item = NSMenuItem(
+            title: NSLocalizedString("Hide Status Bar Icon", comment: "Hide the status-bar logo while network speeds are visible"),
+            action: #selector(toggleStatusBarIconWithSpeed(_:)),
+            keyEquivalent: "")
+        item.target = self
+        return item
+    }()
     @IBOutlet var dashboardMenuItem: NSMenuItem!
     @IBOutlet var separatorLineTop: NSMenuItem!
     @IBOutlet var sepatatorLineEndProxySelect: NSMenuItem!
@@ -107,6 +116,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Logger.log("postFinishLaunching")
         defer {
             statusMenuInitialized = true
+            showPendingSubscriptionImport()
+            if let tab = pendingDashboardTab, ExitManager.shared.quitState == .idle {
+                pendingDashboardTab = nil
+                DashboardManager.shared.showNativePage(tab)
+            }
             Task { @MainActor in
                 try? await Task.sleep(seconds: 8)
                 self.checkMenuIconVisable()
@@ -209,12 +223,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func setupStatusMenuItemData() {
+        installConnectionPolicyMenuItem()
+        if let menu = showNetSpeedIndicatorMenuItem.menu,
+           let index = menu.items.firstIndex(of: showNetSpeedIndicatorMenuItem),
+           hideStatusBarIconMenuItem.menu == nil {
+            menu.insertItem(hideStatusBarIconMenuItem, at: index + 1)
+        }
+        hideStatusBarIconMenuItem.state = Settings.hideStatusBarIconWithSpeed ? .on : .off
+
         ConfigManager.shared
             .showNetSpeedIndicatorObservable
             .bind { [weak self] show in
                 guard let self = self else { return }
                 self.showNetSpeedIndicatorMenuItem.state = (show ?? true) ? .on : .off
                 self.statusItemView.setSpeedVisible(show ?? true)
+                self.hideStatusBarIconMenuItem.isEnabled = show ?? true
             }.disposed(by: disposeBag)
 
         statusItemView.updateViewStatus(enableProxy: ProxyManager.shared.isIconActive)
@@ -574,6 +597,14 @@ extension AppDelegate {
         ConfigManager.shared.showNetSpeedIndicator = !(sender.state == .on)
     }
 
+    @MainActor
+    @objc private func toggleStatusBarIconWithSpeed(_ sender: NSMenuItem) {
+        guard ConfigManager.shared.showNetSpeedIndicator else { return }
+        Settings.hideStatusBarIconWithSpeed.toggle()
+        sender.state = Settings.hideStatusBarIconWithSpeed ? .on : .off
+        statusItemView.setIconHiddenWithSpeed(Settings.hideStatusBarIconWithSpeed)
+    }
+
     @IBAction func actionSetSystemProxy(_ sender: Any?) {
         Task { @MainActor in
             await changeSystemProxyFromMenu()
@@ -856,6 +887,8 @@ extension AppDelegate: NSMenuItemValidation {
             }
         }
         switch menuItem.action {
+        case #selector(toggleStatusBarIconWithSpeed(_:)):
+            return ConfigManager.shared.showNetSpeedIndicator
         case #selector(actionSetSystemProxy(_:)):
             return !systemProxyMenuUpdateInFlight
         case #selector(actionAllowFromLan(_:)):
@@ -938,23 +971,64 @@ extension AppDelegate {
                 item.name == "url"
             })?.value else { return }
 
-            var userInfo = ["url": url]
-            if let name = components.queryItems?.first(where: { item in
-                item.name == "name"
-            })?.value {
-                userInfo["name"] = name
-            }
-
-            remoteConfigAutoupdateMenuItem.menu?.performActionForItem(at: 0)
-
+            let name = components.queryItems?.first(where: { $0.name == "name" })?.value
             Task { @MainActor in
-                try? await Task.sleep(seconds: 0.2)
-                NotificationCenter.default.post(name: Notification.Name(rawValue: "didGetUrl"), object: nil, userInfo: userInfo)
+                _ = RemoteConfigViewController.enqueueImport(url: url, name: name)
+                self.showPendingSubscriptionImport()
+            }
+        } else if host == "dashboard", let tab = SidebarItem.fromDashboardLink(components) {
+            Task { @MainActor in
+                guard ExitManager.shared.quitState == .idle else { return }
+                if self.statusMenuInitialized {
+                    DashboardManager.shared.showNativePage(tab)
+                } else {
+                    self.pendingDashboardTab = tab
+                }
             }
         } else if host == "update-config" {
             Task {
                 await ConfigReloadManager.shared.updateConfig()
             }
         }
+    }
+}
+
+
+extension AppDelegate {
+    @MainActor
+    private func showPendingSubscriptionImport() {
+        guard statusMenuInitialized, ExitManager.shared.quitState == .idle,
+              let importMenu = remoteConfigAutoupdateMenuItem?.menu, !importMenu.items.isEmpty
+        else { return }
+        RemoteConfigViewController.presentPendingImportIfNeeded {
+            importMenu.performActionForItem(at: 0)
+        }
+    }
+
+    @MainActor
+    private func installConnectionPolicyMenuItem() {
+        guard let menu = configSeparatorLine.menu,
+              let reloadIndex = menu.items.firstIndex(where: {
+                  $0.action == #selector(actionUpdateConfig(_:))
+              }),
+              !menu.items.contains(where: { $0.action == #selector(toggleKeepConnectionsOnRoutingChanges(_:)) })
+        else { return }
+
+        let item = NSMenuItem(
+            title: NSLocalizedString("Keep Connections on Proxy or Profile Changes", comment: ""),
+            action: #selector(toggleKeepConnectionsOnRoutingChanges(_:)),
+            keyEquivalent: "")
+        item.toolTip = NSLocalizedString(
+            "Existing connections can keep their original route. A core restart can still disconnect them.",
+            comment: "")
+        item.target = self
+        item.state = ConnectionManager.keepConnectionsOnRoutingChanges ? .on : .off
+        menu.insertItem(item, at: reloadIndex + 1)
+    }
+
+    @objc @MainActor
+    private func toggleKeepConnectionsOnRoutingChanges(_ sender: NSMenuItem) {
+        ConnectionManager.keepConnectionsOnRoutingChanges.toggle()
+        sender.state = ConnectionManager.keepConnectionsOnRoutingChanges ? .on : .off
     }
 }

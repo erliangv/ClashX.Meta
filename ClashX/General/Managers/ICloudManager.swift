@@ -21,7 +21,7 @@ private actor ICloudFileSystem {
             try FileManager.default.createDirectory(at: documentsURL, withIntermediateDirectories: true, attributes: nil)
             return documentsURL
         } catch {
-            Logger.log("\(error)")
+            logFileError(error, stage: "prepare Documents folder")
             return nil
         }
     }
@@ -48,14 +48,20 @@ private actor ICloudFileSystem {
                     // Another startup task already created the local fallback.
                 } catch {
                     // The local fallback is independent of cloud availability.
-                    Logger.log("Could not create the local default config: \(error)")
+                    logFileError(error, stage: "create local fallback")
                 }
             }
             return true
         } catch {
-            Logger.log("Could not prepare the iCloud default config: \(error)")
+            logFileError(error, stage: "prepare cloud default configuration")
             return false
         }
+    }
+
+    private func logFileError(_ error: Error, stage: String) {
+        let failure = error as NSError
+        // Cocoa errors can carry user paths in their description and userInfo.
+        Logger.log("iCloud configuration: \(stage) failed (\(failure.domain) \(failure.code))", level: .warning)
     }
 }
 
