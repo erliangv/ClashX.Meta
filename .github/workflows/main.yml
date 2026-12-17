@@ -25,7 +25,10 @@ jobs:
 
     - name: build infos
       run: |
-        /usr/libexec/PlistBuddy -c "Set CFBundleVersion $(git rev-list --count origin/master..origin/meta)" ClashX/Info.plist
+        # This fork uses master/dev; tagged commits may not be on either branch tip.
+        build_number=$(git rev-list --count HEAD)
+        [[ "$build_number" =~ ^[1-9][0-9]*$ ]]
+        /usr/libexec/PlistBuddy -c "Set CFBundleVersion $build_number" ClashX/Info.plist
         /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $(git describe --tags --abbrev=0)" ClashX/Info.plist
         /usr/libexec/PlistBuddy -c "Add coreVersion string $MIHOMO_TAG" ClashX/Info.plist
         /usr/libexec/PlistBuddy -c "Add gitBranch string $GITHUB_REF_NAME" ClashX/Info.plist
