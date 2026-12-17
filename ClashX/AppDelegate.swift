@@ -728,34 +728,26 @@ extension AppDelegate {
     }
 
     func failLaunchProtect() async {
-        #if DEBUG
-            return
-        #else
+        #if !DEBUG
             UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": false])
-            let x = UserDefaults.standard
-            var launch_fail_times = 0
-            if let xx = x.object(forKey: "launch_fail_times") as? Int { launch_fail_times = xx }
-            launch_fail_times += 1
-            x.set(launch_fail_times, forKey: "launch_fail_times")
-            if launch_fail_times > 3 {
-                // 发生连续崩溃
-                await MainActor.run { ConfigFileManager.backupAndRemoveConfigFile() }
-					let ruleFiles = ClashResourceManager.RuleFiles.self
-
-					try? FileManager.default.removeItem(atPath: kConfigFolderPath + ruleFiles.mmdb.rawValue)
-					try? FileManager.default.removeItem(atPath: kConfigFolderPath + ruleFiles.geosite.rawValue)
-					try? FileManager.default.removeItem(atPath: kConfigFolderPath + ruleFiles.geoip.rawValue)
-					try? FileManager.default.removeItem(atPath: kConfigFolderPath + ruleFiles.bundleMRS.rawValue)
-
-                if let domain = Bundle.main.bundleIdentifier {
-                    UserDefaults.standard.removePersistentDomain(forName: domain)
-                    UserDefaults.standard.synchronize()
-                }
-				UserNotificationCenter.shared.post(title: "Fail on launch protect", info: "You origin Config has been renamed", notiOnly: false)
+            let defaults = UserDefaults.standard
+            let key = "launch_fail_times"
+            let previous = defaults.integer(forKey: key)
+            let attempts = min(max(previous, 0), 4) + 1
+            defaults.set(attempts, forKey: key)
+            if attempts == 4 {
+                // A short process lifetime is not proof that configuration is invalid.
+                // Never move profiles, remove rule databases or reset preferences here.
+                UserNotificationCenter.shared.post(
+                    title: NSLocalizedString("Repeated short launches", comment: "Startup recovery notice title"),
+                    info: NSLocalizedString("ClashX closed shortly after opening several times. Your configuration and settings were kept.", comment: "Startup recovery notice detail"),
+                    identifier: "repeatedShortLaunches",
+                    notiOnly: false
+                )
             }
             Task {
                 try? await Task.sleep(seconds: 5)
-                x.set(0, forKey: "launch_fail_times")
+                defaults.set(0, forKey: key)
             }
         #endif
     }

@@ -44,16 +44,6 @@ class ConfigFileManager {
         pause = false
     }
 
-    @discardableResult
-    static func backupAndRemoveConfigFile() -> Bool {
-        let path = kDefaultConfigFilePath
-        if FileManager.default.fileExists(atPath: path) {
-            let newPath = "\(kConfigFolderPath)config_\(Date().timeIntervalSince1970).yaml"
-            try? FileManager.default.moveItem(atPath: path, toPath: newPath)
-        }
-        return true
-    }
-
     static func copySampleConfigIfNeed() {
         if !FileManager.default.fileExists(atPath: kDefaultConfigFilePath) {
             let path = Bundle.main.path(forResource: "sampleConfig", ofType: "yaml")!
