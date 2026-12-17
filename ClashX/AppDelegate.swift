@@ -400,12 +400,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func updateConfigFiles() async {
         guard let menu = configSeparatorLine.menu else { return }
         let items = await MenuItemFactory.generateSwitchConfigMenuItems()
-        let lineIndex = menu.items.firstIndex(of: self.configSeparatorLine)!
-        for _ in 0 ..< lineIndex {
+        guard configSeparatorLine.menu === menu,
+              let separatorIndex = menu.items.firstIndex(of: configSeparatorLine) else { return }
+        Self.refreshConfigMenu(menu, before: separatorIndex, with: items)
+    }
+
+    @MainActor
+    private static func refreshConfigMenu(_ menu: NSMenu, before separatorIndex: Int, with items: [NSMenuItem]) {
+        let existing = menu.items.prefix(separatorIndex)
+        if existing.count == items.count,
+           zip(existing, items).allSatisfy({ $0.0.title == $0.1.title }) {
+            // Preserve item identity and hover tracking when only selection changed.
+            for (current, refreshed) in zip(existing, items) where current.state != refreshed.state {
+                current.state = refreshed.state
+            }
+            return
+        }
+        for _ in 0..<separatorIndex {
             menu.removeItem(at: 0)
         }
-        for item in items.reversed() {
-            menu.insertItem(item, at: 0)
+        for (index, item) in items.enumerated() {
+            menu.insertItem(item, at: index)
         }
     }
 
