@@ -89,11 +89,18 @@ final class ProxyManager: NSObject {
         static let tunOverridden = "tunOverridden"
     }
 
-    private static func readUserIntent() -> UserIntent {
-        UserIntent(
-            systemProxyEnabled: UserDefaults.standard.bool(forKey: Keys.systemProxyEnabled),
-            tunEnabled: UserDefaults.standard.bool(forKey: Keys.tunEnabled),
-            tunOverridden: UserDefaults.standard.bool(forKey: Keys.tunOverridden)
+    private static func readUserIntent(defaults: UserDefaults = .standard) -> UserIntent {
+        let tunEnabled = defaults.bool(forKey: Keys.tunEnabled)
+        // Before the override flag existed, a saved true value was the user's
+        // opt-in to restoring TUN (including the helper's DNS setup).
+        // Keep explicit newer choices, and don't turn a legacy false into an override.
+        if defaults.object(forKey: Keys.tunOverridden) == nil, tunEnabled {
+            defaults.set(true, forKey: Keys.tunOverridden)
+        }
+        return UserIntent(
+            systemProxyEnabled: defaults.bool(forKey: Keys.systemProxyEnabled),
+            tunEnabled: tunEnabled,
+            tunOverridden: defaults.bool(forKey: Keys.tunOverridden)
         )
     }
 
