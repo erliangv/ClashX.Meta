@@ -203,14 +203,22 @@ class ClashProxyResp {
 
     var enclosingProviderResp: ClashProviderResp?
 
-    init(_ data: Data?) {
-        guard let data
-        else {
-            self.proxiesMap = [:]
-            self.proxies = []
-            return
+    convenience init(_ data: Data?) {
+        self.init(proxiesJSON: data.map { JSON($0)["proxies"] } ?? JSON.null)
+    }
+
+    convenience init(validating data: Data) throws {
+        let groups = try JSON(data: data)["proxies"]
+        guard let raw = groups.dictionary else {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        let proxies = JSON(data)["proxies"]
+        self.init(proxiesJSON: groups)
+        guard raw.isEmpty || !proxies.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    private init(proxiesJSON proxies: JSON) {
         var proxiesModel = [ClashProxy]()
 
         var proxiesMap = [ClashProxyName: ClashProxy]()

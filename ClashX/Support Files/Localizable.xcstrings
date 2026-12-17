@@ -34,6 +34,22 @@
         }
       }
     },
+    "Could not load proxy groups." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载代理组。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法載入代理群組。"
+          }
+        }
+      }
+    },
     "Could not save the API secret. Use 1–256 visible ASCII characters without spaces and check Keychain access." : {
       "localizations" : {
         "zh-Hans" : {
@@ -50,6 +66,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "留空保留已保存的密钥。重启 ClashX Meta 后生效。"
+          }
+        }
+      }
+    },
+    "No proxy groups." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有代理组。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有代理群組。"
+          }
+        }
+      }
+    },
+    "Retry" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重试"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重試"
           }
         }
       }

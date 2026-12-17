@@ -304,6 +304,16 @@ class ApiRequest {
         return mergedProxyInfo
     }
 
+    static func getMergedProxyDataForDashboard() async throws -> ClashProxyResp {
+        async let provider = requestProxyProviderList()
+        let data = try await req("/proxies").validate().responseData
+        let proxyInfo = try ClashProxyResp(validating: data)
+        let providerInfo = await provider
+        try Task.checkCancellation()
+        proxyInfo.updateProvider(providerInfo)
+        return proxyInfo
+    }
+
     static func getProxyDelay(proxyName: String) async -> Int {
         do {
             let data = try await req(

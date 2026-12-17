@@ -13,7 +13,9 @@ struct ProxiesView: View {
 	@EnvironmentObject var hideProxyNames: HideProxyNames
 	@EnvironmentObject var searchString: ProxiesSearchString
 	
-	@State private var isGlobalMode = false
+	@State private var loadAttempt = 0
+	@State private var hasLoaded = false
+	@State private var loadFailed = false
 	@State private var containerWidth: CGFloat = 0
 	
 	private var filterSegments: [String] {
@@ -36,6 +38,16 @@ struct ProxiesView: View {
 		ZStack {
 			ScrollView {
 				LazyVStack(spacing: DashboardTheme.spacingBetweenCards) {
+					if loadFailed {
+						Text("Could not load proxy groups.")
+							.foregroundStyle(.secondary)
+						Button("Retry") { loadAttempt += 1 }
+					} else if !hasLoaded {
+						ProgressView()
+					} else if proxyStorage.groups.isEmpty {
+						Text("No proxy groups.")
+							.foregroundStyle(.secondary)
+					}
 					ForEach(visibleGroups) { group in
 						ProxyGroupCard(proxyGroup: group, width: cardWidth)
 					}
@@ -43,8 +55,8 @@ struct ProxiesView: View {
 				.padding(DashboardTheme.spacingPage)
 			}
 			.background(DashboardTheme.pageBackground)
-			.task {
-				await loadProxies()
+			.task(id: loadAttempt) { [loadAttempt] in
+				await loadProxies(attempt: loadAttempt)
 			}
 			.environmentObject(proxyStorage)
 
@@ -73,12 +85,19 @@ struct ProxiesView: View {
 	}
 	
 	@MainActor
-	func loadProxies() async {
-		self.isGlobalMode = ConfigManager.shared.currentConfig?.mode == .global
-		let resp = await ApiRequest.getMergedProxyData()
-		let groups = DBProxyStorage(resp).groups.filter {
-			isGlobalMode ? true : $0.name != "GLOBAL"
+	private func loadProxies(attempt: Int) async {
+		guard !Task.isCancelled, attempt == loadAttempt else { return }
+		loadFailed = false
+		do {
+			let resp = try await ApiRequest.getMergedProxyDataForDashboard()
+			guard !Task.isCancelled, attempt == loadAttempt else { return }
+			let isGlobalMode = ConfigManager.shared.currentConfig?.mode == .global
+			let groups = DBProxyStorage(resp).groups.filter { isGlobalMode || $0.name != "GLOBAL" }
+			proxyStorage.updateGroups(groups)
+			hasLoaded = true
+		} catch {
+			guard !Task.isCancelled, attempt == loadAttempt else { return }
+			loadFailed = true
 		}
-		proxyStorage.updateGroups(groups)
 	}
 }
