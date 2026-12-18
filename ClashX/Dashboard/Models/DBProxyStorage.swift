@@ -50,6 +50,7 @@ class DBProxyGroup: ObservableObject, Identifiable {
 	
 	@Published var proxies: [DBProxy]
 	@Published var currentProxy: DBProxy?
+    private(set) var benchmarkPlan: ProxyBenchmark.Plan
 	
 	@Published var isOpen: Bool = true {
 		didSet {
@@ -63,6 +64,7 @@ class DBProxyGroup: ObservableObject, Identifiable {
         type = group.type
         now = group.now
         hidden = group.hidden ?? false
+        benchmarkPlan = ProxyBenchmark.Plan(group)
         isOpen = !ProxyGroupCollapseStore.shared.isCollapsed(group.name)
 
         proxies = group.all?.compactMap { name in
@@ -78,6 +80,7 @@ class DBProxyGroup: ObservableObject, Identifiable {
         name = other.name
         type = other.type
         hidden = other.hidden
+        benchmarkPlan = other.benchmarkPlan
         now = other.now
         proxies = other.proxies
         currentProxy = proxies.first { $0.name == now }

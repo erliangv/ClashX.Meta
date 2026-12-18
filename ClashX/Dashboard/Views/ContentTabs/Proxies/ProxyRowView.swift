@@ -10,6 +10,7 @@ struct ProxyRowView: View {
 	@ObservedObject var proxy: DBProxy
 	let isSelectable: Bool
 	let isNow: Bool
+	let groupTesting: Bool
 	let onSelect: () -> Void
 
 	@EnvironmentObject var hideProxyNames: HideProxyNames
@@ -57,7 +58,7 @@ struct ProxyRowView: View {
 						.foregroundColor(.secondary)
 						.show(isVisible: proxy.tfo)
 					Spacer(minLength: 6)
-					ProxyLatencyView(number: proxy.delay > 0 ? proxy.delay : nil, isTesting: isTesting) {
+					ProxyLatencyView(number: proxy.delay > 0 ? proxy.delay : nil, isTesting: isTesting || groupTesting) {
 						Task { await testLatency() }
 					}
 				}
@@ -78,7 +79,7 @@ struct ProxyRowView: View {
 
 	@MainActor
 	func testLatency() async {
-		guard !isTesting else { return }
+		guard !isTesting, !groupTesting else { return }
 		isTesting = true
 		defer { isTesting = false }
 		let delay = await ApiRequest.getProxyDelay(proxyName: proxy.name)

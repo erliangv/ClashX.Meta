@@ -24,6 +24,24 @@ final class ProxyHealthCheckManager {
         await ApiRequest.getGroupDelay(groupName: groupName)
     }
 
+    func benchmarkGroup(
+        _ plan: ProxyBenchmark.Plan,
+        onResult: (String, Int) -> Void
+    ) async {
+        if plan.independent {
+            await ProxyBenchmark.run(plan.names, test: { name in
+                await ApiRequest.getProxyDelay(proxyName: name)
+            }, onResult: onResult)
+        } else {
+            // Auto, provider and nested groups retain Mihomo's group semantics.
+            let delays = await getGroupDelay(groupName: plan.groupName)
+            guard !Task.isCancelled else { return }
+            for name in plan.names {
+                onResult(name, max(0, delays[name] ?? 0))
+            }
+        }
+    }
+
     func healthCheckOnNetworkChange() async {
         let proxyResp = await ApiRequest.getMergedProxyData()
         let groups = proxyResp.proxyGroups.filter(\.type.isAutoGroup)
@@ -118,6 +136,25 @@ final class ProxyHealthCheckManager {
 // Bound the number of outstanding requests and report each result as it arrives.
 @MainActor
 enum ProxyBenchmark {
+    struct Plan: Equatable {
+        let groupName: String
+        let names: [String]
+        let independent: Bool
+
+        init(_ group: ClashProxy) {
+            groupName = group.name
+            var seen = Set<String>()
+            let allNames = group.all ?? []
+            names = allNames.filter { seen.insert($0).inserted }
+            let mode = group.speedtestAble
+            independent = group.type == .select && !mode.isEmpty &&
+                mode.count == allNames.count && mode.allSatisfy {
+                    if case .proxy = $0 { return true }
+                    return false
+                }
+        }
+    }
+
     static func run(
         _ names: [String],
         test: @escaping @Sendable (String) async -> Int,

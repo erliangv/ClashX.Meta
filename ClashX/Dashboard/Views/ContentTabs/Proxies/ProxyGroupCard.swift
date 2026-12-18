@@ -14,6 +14,7 @@ struct ProxyGroupCard: View {
 	@EnvironmentObject var proxyStorage: DBProxyStorage
 
 	@State private var isTesting = false
+	@State private var pendingBenchmarkNames: Set<String> = []
 	@State private var isUpdatingSelect = false
 	@State private var searchExpansionOverride: Bool?
 	@State private var isHeaderHover = false
@@ -149,7 +150,8 @@ struct ProxyGroupCard: View {
 				ProxyRowView(
 					proxy: proxy,
 					isSelectable: isSelectable,
-					isNow: proxy.name == proxyGroup.now
+					isNow: proxy.name == proxyGroup.now,
+					groupTesting: pendingBenchmarkNames.contains(proxy.name)
 				) {
 					Task { await updateSelect(proxy.name) }
 				}
@@ -239,21 +241,20 @@ struct ProxyGroupCard: View {
 	@MainActor
 	func startBenchmark() async {
 		guard !isTesting else { return }
+		let plan = proxyGroup.benchmarkPlan
 		isTesting = true
-		defer { isTesting = false }
-		let delays = await ProxyHealthCheckManager.shared.getGroupDelay(groupName: proxyGroup.name)
-		proxyGroup.proxies.enumerated().forEach {
-			var delay = 0
-			if let d = delays[$0.element.name], d != 0 {
-				delay = d
-			}
-			guard $0.offset < proxyGroup.proxies.count,
-				  proxyGroup.proxies[$0.offset].name == $0.element.name
-			else { return }
-			proxyGroup.proxies[$0.offset].delay = delay
-
-			if proxyGroup.currentProxy?.name == $0.element.name {
-				proxyGroup.currentProxy = proxyGroup.proxies[$0.offset]
+		pendingBenchmarkNames = Set(plan.names)
+		defer {
+			pendingBenchmarkNames.removeAll()
+			isTesting = false
+		}
+		await ProxyHealthCheckManager.shared.benchmarkGroup(plan) { name, delay in
+			pendingBenchmarkNames.remove(name)
+			guard proxyGroup.benchmarkPlan == plan,
+				  let proxy = proxyGroup.proxies.first(where: { $0.name == name }) else { return }
+			proxy.delay = delay
+			if proxyGroup.now == name {
+				proxyGroup.currentProxy = proxy
 			}
 		}
 	}

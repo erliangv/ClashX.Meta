@@ -96,12 +96,8 @@ private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
         guard !isBenchmarking,
               let item = enclosingMenuItem as? ProxyGroupSpeedTestMenuItem else { return }
         let group = item.proxyGroup
-        let mode = group.speedtestAble
-        let allNames = group.all ?? []
-        let independent = !mode.isEmpty && mode.count == allNames.count && mode.allSatisfy {
-            if case .proxy = $0 { return true }
-            return false
-        }
+        let plan = ProxyBenchmark.Plan(group)
+        let allNames = plan.names
 
         isBenchmarking = true
         label.stringValue = NSLocalizedString("Testing", comment: "")
@@ -138,17 +134,7 @@ private class ProxyGroupSpeedTestMenuItemView: MenuItemBaseView {
             )
         }
 
-        if independent {
-            await ProxyBenchmark.run(allNames, test: { name in
-                await ApiRequest.getProxyDelay(proxyName: name)
-            }, onResult: publish)
-        } else {
-            // Keep Mihomo's existing group semantics for provider and nested groups.
-            let delays = await ProxyHealthCheckManager.shared.getGroupDelay(groupName: group.name)
-            for name in allNames {
-                publish(name, delays[name] ?? 0)
-            }
-        }
+        await ProxyHealthCheckManager.shared.benchmarkGroup(plan, onResult: publish)
     }
 }
 
