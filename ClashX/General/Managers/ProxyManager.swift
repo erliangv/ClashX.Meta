@@ -72,6 +72,10 @@ final class ProxyManager: NSObject {
         return runtimeState.systemProxyActive || runtimeState.tunActive
     }
 
+    // Apply DNS settings only after restarting, as indicated in Meta preferences.
+    private let overrideSystemDNSForTun = !ConfigManager.keepSystemDNSWithTun
+    private let tunDNS = ConfigManager.metaTunDNS
+
     // MARK: - Initialization
 
     private override init() {
@@ -498,10 +502,10 @@ final class ProxyManager: NSObject {
         }
         // This helper message only controls the system DNS override.
         // Keeping system DNS does not switch off TUN in Mihomo.
-        let replaceSystemDNS = enabled && !ConfigManager.keepSystemDNSWithTun
+        let replaceSystemDNS = enabled && overrideSystemDNSForTun
         do {
             try await PrivilegedHelperManager.shared.request(
-                ProxyConfigHelperMessages.UpdateTun(state: replaceSystemDNS, dns: ConfigManager.metaTunDNS))
+                ProxyConfigHelperMessages.UpdateTun(state: replaceSystemDNS, dns: tunDNS))
             Logger.log("UpdateTun DNS override: \(replaceSystemDNS)")
         } catch {
             Logger.log("UpdateTun DNS override failed: \(error.localizedDescription)", level: .warning)
@@ -539,7 +543,7 @@ final class ProxyManager: NSObject {
         Logger.log("disableTunForTermination, generation \(tunApplyGeneration)")
         do {
             try await PrivilegedHelperManager.shared.request(
-                ProxyConfigHelperMessages.UpdateTun(state: false, dns: ConfigManager.metaTunDNS))
+                ProxyConfigHelperMessages.UpdateTun(state: false, dns: tunDNS))
             Logger.log("UpdateTun(false) done")
         } catch {
             Logger.log("UpdateTun(false) failed: \(error.localizedDescription)", level: .warning)

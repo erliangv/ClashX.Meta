@@ -2,13 +2,13 @@
   "sourceLanguage" : "en",
   "strings" : {
     "4Zp-vS-Add.title" : {
-      "comment" : "Class = \"NSTextFieldCell\"; title = \"Leave blank to keep system DNS\"; ObjectID = \"4Zp-vS-Add\";",
+      "comment" : "Class = \"NSTextFieldCell\"; title = \"Clear to keep system DNS\"; ObjectID = \"4Zp-vS-Add\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Leave blank to keep system DNS"
+            "value" : "Clear to keep system DNS"
           }
         },
         "zh-Hans" : {
@@ -290,49 +290,49 @@
       }
     },
     "LKc-Yk-wGS.placeholderString" : {
-      "comment" : "Class = \"NSTextFieldCell\"; placeholderString = \"0.0.0.0\"; ObjectID = \"LKc-Yk-wGS\";",
+      "comment" : "Class = \"NSTextFieldCell\"; placeholderString = \"8.8.8.8\"; ObjectID = \"LKc-Yk-wGS\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "0.0.0.0"
+            "value" : "8.8.8.8"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "0.0.0.0"
+            "value" : "8.8.8.8"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "0.0.0.0"
+            "value" : "8.8.8.8"
           }
         }
       }
     },
     "N2a-mI-oqd.title" : {
-      "comment" : "Class = \"NSTextFieldCell\"; title = \"Tun DNS:\"; ObjectID = \"N2a-mI-oqd\";",
+      "comment" : "Class = \"NSButtonCell\"; title = \"Override DNS in TUN\"; ObjectID = \"N2a-mI-oqd\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Tun DNS:"
+            "value" : "Override DNS in TUN"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tun DNS："
+            "value" : "TUN 模式下覆盖系统 DNS"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TUN DNS："
+            "value" : "TUN 模式下覆寫系統 DNS"
           }
         }
       }

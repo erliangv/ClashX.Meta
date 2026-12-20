@@ -141,7 +141,7 @@
 
 - **已修改 · 待验证** [#53](https://github.com/MetaCubeX/ClashX.Meta/issues/53)：启动不能连接 Helper 或无法切换配置。**改动：** 安装包缺组件时给出明确提示；DNS 授权失败不再导致 Helper 无法启动。隔离验证通过，原 iCloud 权限场景仍待验证。 （2653cd1）
 
-- **已修改 · 待验证** [#178](https://github.com/MetaCubeX/ClashX.Meta/issues/178)：TUN 会改系统 DNS，可能使 DHCP 下发的局域网主机名解析失效。**改动：** 设置中清空 TUN DNS 后不再覆盖系统 DNS，TUN 保持开启；隔离验证通过，真实局域网依赖的主机名解析仍待实测。 （1f57e68）
+- **已修改 · 待验证** [#178](https://github.com/MetaCubeX/ClashX.Meta/issues/178)：TUN 会改系统 DNS，可能使 DHCP 下发的局域网主机名解析失效。**改动：** 设置中可取消勾选「TUN 模式下覆盖系统 DNS」，也可清空地址取消勾选。保留原设置和自定义地址，重启后应用；关闭覆盖不会关闭 TUN。原清空逻辑为 1f57e68，显式开关来自 [PR #240](https://github.com/MetaCubeX/ClashX.Meta/pull/240)。真实局域网主机名解析仍待实测。
 
 - **已修改 · 待验证** [#58](https://github.com/MetaCubeX/ClashX.Meta/issues/58) / [#43](https://github.com/MetaCubeX/ClashX.Meta/issues/43) / [#9](https://github.com/MetaCubeX/ClashX.Meta/issues/9)：重载、切换配置或更新订阅后关闭 TUN。**改动：** 空 TUN 节点正确保留显式开关；配置已被内核接受但局域网参数更新失败时，仍同步实际配置与 TUN 状态。离线验证通过，原配置和实机待验证。 （e94a107）
 

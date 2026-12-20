@@ -29,19 +29,29 @@ class MetaPrefsViewController: NSViewController {
 		MenuItemFactory.hideUnselectable = newState.rawValue
 	}
 	
-	@IBOutlet var tunDNSTextField: NSTextField!
-	@IBAction func tunDNSChanged(_ sender: NSTextField) {
+    @IBOutlet var overrideSystemDNSButton: NSButton!
+    @IBAction func overrideSystemDNSChanged(_ sender: NSButton) {
+        ConfigManager.keepSystemDNSWithTun = sender.state != .on
+        tunDNSTextField.isEnabled = sender.state == .on
+        updateNeedsRestart()
+    }
+
+    @IBOutlet var tunDNSTextField: NSTextField!
+    @IBAction func tunDNSChanged(_ sender: NSTextField) {
+        guard sender.isEnabled else { return }
         let dns = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard dns.isEmpty || IPv4Address(dns) != nil else { return }
-        // Keep the last custom address for the helper's restore path.
-        if !dns.isEmpty {
+        if dns.isEmpty {
+            // Keep the previous address and preserve the existing clear-to-opt-out shortcut.
+            overrideSystemDNSButton.state = .off
+            overrideSystemDNSChanged(overrideSystemDNSButton)
+        } else {
             ConfigManager.metaTunDNS = dns
+            updateNeedsRestart()
         }
-        ConfigManager.keepSystemDNSWithTun = dns.isEmpty
-        sender.stringValue = dns
-        updateNeedsRestart()
-	}
-	
+        sender.stringValue = ConfigManager.metaTunDNS
+    }
+
 	// Dashboard
 	@IBOutlet var useSwiftuiButton: NSButton!
 	@IBOutlet var useYacdButton: NSButton!
@@ -142,8 +152,10 @@ class MetaPrefsViewController: NSViewController {
 		// Meta Setting
 		hideUnselectableButton.state = .init(rawValue: MenuItemFactory.hideUnselectable)
 		
-        tunDNSTextField.placeholderString = NSLocalizedString("Use system DNS", comment: "")
-        tunDNSTextField.stringValue = ConfigManager.keepSystemDNSWithTun ? "" : ConfigManager.metaTunDNS
+        overrideSystemDNSButton.state = ConfigManager.keepSystemDNSWithTun ? .off : .on
+        tunDNSTextField.isEnabled = overrideSystemDNSButton.state == .on
+        tunDNSTextField.placeholderString = ConfigManager.defaultTunDNS
+        tunDNSTextField.stringValue = ConfigManager.metaTunDNS
 		tunDNSTextField.delegate = self
 		
 		// Dashboard
