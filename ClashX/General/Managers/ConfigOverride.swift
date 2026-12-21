@@ -126,7 +126,7 @@ final class ConfigOverride {
         try await composeConfig(configName: configName, diagnoseTunDNS: false).path
     }
 
-    func composeConfig(configName: String, diagnoseTunDNS: Bool) async throws -> ComposedConfig {
+    func composeConfig(configName: String, diagnoseTunDNS: Bool, candidate: [LocalRule]? = nil, layout: RuleLayout? = nil) async throws -> ComposedConfig {
         guard let configPath = await ApiRequest.findConfigPath(configName: configName) else {
             throw ComposeError.locationUnavailable
         }
@@ -134,6 +134,11 @@ final class ConfigOverride {
         guard var yaml = try? Yams.compose(yaml: yamlString) else { throw ComposeError.invalidYAML }
         try Task.checkCancellation()
         await applyOverrides(&yaml)
+        let saved = await LocalRule.saved
+        let skipped = try LocalRule.merge(candidate ?? saved, profile: configName, into: &yaml, layout: layout ?? .load(configName))
+        if skipped > 0 {
+            UserNotificationCenter.shared.post(title: "已跳过 \(skipped) 条本地规则", info: "当前配置缺少对应策略组。")
+        }
         try Task.checkCancellation()
         guard let result = try? Yams.serialize(node: yaml),
               let path = RemoteConfigManager.createCacheConfig(string: result) else {

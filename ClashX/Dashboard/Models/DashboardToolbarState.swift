@@ -23,6 +23,12 @@ final class DashboardToolbarState: ObservableObject {
     @MainActor private static var storedConnInternalFilter = false
 
     @Published var searchText = ""
+    @Published var configMode: ClashProxyMode?
+    @Published var pendingRules = false
+    @Published var applyingRules = false
+    var ruleDraft: RulesView.Draft?
+    var applyRules: (() -> Void)?
+    var undoRules: (() -> Void)?
     @Published var hideProxyNames = false
     @Published var logLevel = ConfigOverride.shared.logLevel
     @Published var logFilter = LogFilter.all

@@ -75,6 +75,7 @@ struct DashboardView: View {
 			hideProxyNames.hide = newValue
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .reloadDashboard)) { _ in
+			if toolbarState.applyingRules && chromeState.selection == .rules && chromeState.ruleContentSegment == .ruleList { return }
 			detailReloadID = UUID()
 		}
 	}

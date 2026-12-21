@@ -37,9 +37,9 @@ final class DashboardChromeState: ObservableObject {
 
 	var showsSegmentedToolbar: Bool {
 		switch selection {
-		case .proxies, .rules, .conns:
+		case .proxies, .rules, .conns, .config:
 			return true
-		case .overview, .config, .logs, .none:
+		case .overview, .logs, .none:
 			return false
 		}
 	}

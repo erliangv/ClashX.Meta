@@ -51,6 +51,7 @@ struct DBMetaConnectionData: Codable, Hashable {
 class DBConnectionObject: NSObject {
 	@objc let id: String
 	@objc let host: String
+	let ruleHosts: [String]
 	@objc let sniffHost: String
 	@objc let process: String
 	@objc let download: Int64
@@ -82,6 +83,7 @@ class DBConnectionObject: NSObject {
 		let startFormatter = DashboardFormatters.relativeDateTimeShort
 
 		let metadata = conn.metadata
+		ruleHosts = [metadata.host, metadata.sniffHost, metadata.remoteDestination, metadata.destinationIP]
 
 		id = conn.id
 		host = "\(metadata.host == "" ? metadata.destinationIP : metadata.host):\(metadata.destinationPort)"

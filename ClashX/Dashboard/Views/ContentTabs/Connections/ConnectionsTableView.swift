@@ -5,6 +5,20 @@
 //
 import SwiftUI
 import AppKit
+import Network
+
+private final class ConnectionAction: NSMenuItem {
+	let performAction: () -> Void
+
+	init(_ title: String, action: @escaping () -> Void) {
+		performAction = action
+		super.init(title: title, action: #selector(runAction), keyEquivalent: "")
+		target = self
+	}
+
+	required init(coder: NSCoder) { fatalError() }
+	@objc private func runAction() { performAction() }
+}
 
 struct ConnectionsTableView<Item: Hashable>: NSViewRepresentable {
 
@@ -33,6 +47,74 @@ struct ConnectionsTableView<Item: Hashable>: NSViewRepresentable {
 
 	class NonRespondingTableView: NSTableView {
 		override var acceptsFirstResponder: Bool { false }
+
+		// Keep text selection for ordinary clicks, but bypass AppKit's field editor menu.
+		override func hitTest(_ point: NSPoint) -> NSView? {
+			guard let hit = super.hitTest(point) else { return nil }
+			if let event = NSApp.currentEvent,
+			   event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+			   row(at: convert(point, from: superview)) >= 0 {
+				return self
+			}
+			return hit
+		}
+
+		override func menu(for event: NSEvent) -> NSMenu? {
+			let index = row(at: convert(event.locationInWindow, from: nil))
+			guard let rows = (dataSource as? Coordinator)?.conns, rows.indices.contains(index),
+				  let window else { return nil }
+			let conn = rows[index]
+			let menu = NSMenu()
+			func add(_ title: String, _ action: @escaping () -> Void) {
+				menu.addItem(ConnectionAction(title, action: action))
+			}
+			func copy(_ value: String) {
+				NSPasteboard.general.clearContents()
+				NSPasteboard.general.setString(value, forType: .string)
+			}
+			let domain = conn.ruleHosts.prefix(2).first {
+				!$0.isEmpty && $0 != "-" && IPv4Address($0) == nil && IPv6Address($0) == nil
+			}
+			let ip = (Array(conn.ruleHosts.suffix(2)) + conn.ruleHosts.prefix(2)).first {
+				IPv4Address($0) != nil || IPv6Address($0) != nil
+			}
+			if let domain { add("复制域名") { copy(domain) } }
+			if let ip { add("复制 IP") { copy(ip) } }
+			if RemoteControlManager.selectConfig == nil {
+				menu.addItem(.separator())
+				var preferred: LocalRule?
+				func entry(_ title: String, _ kind: String, _ value: String) {
+					let rule = LocalRule(kind: kind, value: value)
+					if preferred == nil { preferred = rule }
+					add(title) { LocalRuleEditor.open(on: window, new: rule) }
+				}
+				if let domain {
+					entry("添加域名规则…", "DOMAIN", domain)
+					entry("添加域名后缀规则…", "DOMAIN-SUFFIX", domain)
+				}
+				if let ip {
+					let v6 = IPv6Address(ip) != nil
+					entry("添加 IP 规则…", v6 ? "IP-CIDR6" : "IP-CIDR", ip + (v6 ? "/128" : "/32"))
+				}
+				if !conn.process.isEmpty && conn.process != "-" {
+					entry("添加进程规则…", "PROCESS-NAME", conn.process)
+				}
+				if let preferred, preferred.kind != "PROCESS-NAME" {
+					menu.addItem(.separator())
+					for target in LocalRule.builtins {
+						add(target == "DIRECT" ? "临时直连…" : "临时拒绝…") {
+							var rule = preferred
+							rule.target = target
+							rule.temporary = true
+							LocalRuleEditor.open(on: window, new: rule)
+						}
+					}
+				}
+			}
+			menu.addItem(.separator())
+			add("关闭连接") { Task { await ApiRequest.closeConnection(conn.id) } }
+			return menu
+		}
 	}
 
 	func makeNSView(context: Context) -> NSScrollView {

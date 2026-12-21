@@ -17,6 +17,10 @@ extension NSToolbarItem.Identifier {
 	static let dashSegmentedConns = NSToolbarItem.Identifier("DashSegmentedConns")
 	static let dashUpdateAllProxies = NSToolbarItem.Identifier("DashUpdateAllProxies")
 	static let dashUpdateAllRules = NSToolbarItem.Identifier("DashUpdateAllRules")
+	static let dashAddRule = NSToolbarItem.Identifier("DashAddRule")
+	static let dashMode = NSToolbarItem.Identifier("DashMode")
+	static let dashUndoRules = NSToolbarItem.Identifier("DashUndoRules")
+	static let dashApplyRules = NSToolbarItem.Identifier("DashApplyRules")
 	static let dashHideNames = NSToolbarItem.Identifier("DashHideNames")
 	static let dashSearch = NSToolbarItem.Identifier("DashSearch")
 	static let dashPauseRefresh = NSToolbarItem.Identifier("DashPauseRefresh")
@@ -48,6 +52,8 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 	private var lastAppNames: [String] = []
 	private var lastHasInternal = false
 	private var isClosingFilteredConnections = false
+	private let modes: [ClashProxyMode] = [.direct, .rule, .global]
+	private var switching = false
 	// Guards per-tick setLabel calls; conns streams publish far more often than counts change.
 	private var lastSegmentCounts = (active: -1, closed: -1)
 	private let logLevels: [ClashLogLevel] = [.silent, .error, .warning, .info, .debug]
@@ -100,13 +106,20 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 	private func desiredIdentifiers() -> [NSToolbarItem.Identifier] {
 		var ids: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
 		switch chromeState.selection {
+		case .config:
+			ids.append(contentsOf: [.dashMode, .flexibleSpace])
 		case .proxies:
 			ids.append(contentsOf: [.dashSegmentedProxies, .flexibleSpace])
 			if chromeState.proxyContentSegment == .proxyProviders { ids.append(.dashUpdateAllProxies) }
 			ids.append(.dashHideNames)
 		case .rules:
 			ids.append(contentsOf: [.dashSegmentedRules, .flexibleSpace])
-			if chromeState.ruleContentSegment == .ruleProviders { ids.append(.dashUpdateAllRules) }
+			if chromeState.ruleContentSegment == .ruleProviders {
+				ids.append(.dashUpdateAllRules)
+			} else {
+				if toolbarState.pendingRules { ids.append(contentsOf: [.dashUndoRules, .dashApplyRules]) }
+				ids.append(.dashAddRule)
+			}
 		case .conns:
 			ids.append(contentsOf: [.dashSegmentedConns, .flexibleSpace, .dashPauseRefresh])
 			if hasConnectionSearch, !toolbarState.connShowClosed {
@@ -244,6 +257,20 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 				}
 			}
 			.store(in: &cancellables)
+
+		toolbarState.$configMode.receive(on: DispatchQueue.main).sink { [weak self] mode in
+			guard let self, let seg = self.cachedControl(.dashMode) as? NSSegmentedControl else { return }
+			seg.selectedSegment = mode.flatMap { self.modes.firstIndex(of: $0) } ?? -1
+			seg.isEnabled = mode != nil && !self.switching
+		}.store(in: &cancellables)
+		toolbarState.$pendingRules.combineLatest(toolbarState.$applyingRules)
+			.receive(on: DispatchQueue.main).sink { [weak self] pending, applying in
+				guard let self else { return }
+				self.updateToolbar(.diff)
+				(self.cachedControl(.dashAddRule) as? NSControl)?.isEnabled = !pending && !applying
+				(self.cachedControl(.dashUndoRules) as? NSControl)?.isEnabled = !applying
+				(self.cachedControl(.dashApplyRules) as? NSControl)?.isEnabled = !applying
+			}.store(in: &cancellables)
 
 		chromeState.$proxyContentSegment
 			.receive(on: DispatchQueue.main)
@@ -620,6 +647,30 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 
 		let item: NSToolbarItem?
 		switch identifier {
+		case .dashMode:
+			item = makeSegmentedItem(id: identifier, titles: modes.map(\.name),
+				selectedIndex: toolbarState.configMode.flatMap { modes.firstIndex(of: $0) } ?? -1) { [weak self] index in
+				guard let self, self.modes.indices.contains(index), !self.switching,
+				      let previous = self.toolbarState.configMode else { return }
+				let mode = self.modes[index]
+				guard mode != previous else { return }
+				self.switching = true
+				(self.cachedControl(.dashMode) as? NSControl)?.isEnabled = false
+				Task { @MainActor in
+					let success = await AppDelegate.shared.switchProxyMode(mode: mode)
+					self.switching = false
+					self.toolbarState.configMode = success ? mode : previous
+				}
+			}
+			(item?.view as? NSControl)?.isEnabled = toolbarState.configMode != nil
+		case .dashUndoRules, .dashApplyRules:
+			let apply = identifier == .dashApplyRules
+			let trampoline = makeTrampoline { [weak self] in
+				if apply { self?.toolbarState.applyRules?() } else { self?.toolbarState.undoRules?() }
+			}
+			let button = NSButton(title: apply ? "应用" : "撤销", target: trampoline, action: #selector(ActionTrampoline.fire))
+			button.bezelStyle = .texturedRounded
+			item = wrappedItem(id: identifier, label: button.title, view: button)
 		case .dashSegmentedProxies:
 			item = makeSegmentedItem(id: .dashSegmentedProxies,
 			                         titles: ProxyContentSegment.allCases.map(\.title),
@@ -660,6 +711,19 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 			item = wrappedItem(id: identifier,
 			                   label: NSLocalizedString("Update All", comment: ""),
 			                   view: button)
+		case .dashAddRule:
+			let label = "添加规则"
+			let trampoline = makeTrampoline { [weak self] in
+				guard let window = self?.attachedWindow else { return }
+				LocalRuleEditor.open(on: window, new: LocalRule())
+			}
+			let button = NSButton(image: NSImage(systemSymbolName: "plus",
+			                                     accessibilityDescription: label) ?? NSImage(),
+			                      target: trampoline, action: #selector(ActionTrampoline.fire))
+			button.bezelStyle = .texturedRounded
+			button.isEnabled = !toolbarState.pendingRules
+			button.toolTip = label
+			item = wrappedItem(id: identifier, label: label, view: button)
 		case .dashUpdateAllRules:
 			let trampoline = makeTrampoline { [weak self] in
 				guard let self else { return }
@@ -864,6 +928,8 @@ extension DashboardToolbarController: NSToolbarDelegate {
 		[
 			.toggleSidebar, .sidebarTrackingSeparator,
 			.dashSegmentedProxies, .dashSegmentedRules, .dashSegmentedConns,
+			.dashAddRule,
+			.dashMode, .dashUndoRules, .dashApplyRules,
 			.dashUpdateAllProxies, .dashUpdateAllRules, .dashHideNames, .dashSearch,
 			.dashPauseRefresh, .dashCloseFilteredConns, .dashStopAll, .dashSourceIP, .dashLogFilter, .dashLogLevel,
 			.flexibleSpace, .space,

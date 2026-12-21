@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		DA1234567890123456789001 = {isa = PBXBuildFile; fileRef = DA1234567890123456789002; };
 		0106179F2AF38EFA005C7877 /* Command.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FEC6682AD9369C00BAD9F5 /* Command.swift */; };
 		010C40CD303DEB7A00FCB252 /* DashboardChromeState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010C40CC303DEB7A00FCB252 /* DashboardChromeState.swift */; };
 		010C40CF303DEC5600FCB252 /* DashboardToolbarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010C40CE303DEC5600FCB252 /* DashboardToolbarController.swift */; };
@@ -245,6 +246,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		DA1234567890123456789002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalRule.swift; sourceTree = "<group>"; };
 		010C40CC303DEB7A00FCB252 /* DashboardChromeState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardChromeState.swift; sourceTree = "<group>"; };
 		010C40CE303DEC5600FCB252 /* DashboardToolbarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardToolbarController.swift; sourceTree = "<group>"; };
 		01110D9D2FD51EF60015D815 /* meta-rules-dat */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "meta-rules-dat"; sourceTree = "<group>"; };
@@ -584,6 +586,7 @@
 			isa = PBXGroup;
 			children = (
 				01BCDAE12C9ECD010028FA94 /* RulesView.swift */,
+				DA1234567890123456789002,
 				01BCDAE02C9ECD010028FA94 /* RuleItemView.swift */,
 			);
 			path = Rules;
@@ -1200,6 +1203,7 @@
 				01BCDB042C9ECD010028FA94 /* ClashApiDatasStorage.swift in Sources */,
 				010C40CD303DEB7A00FCB252 /* DashboardChromeState.swift in Sources */,
 				01BCDB052C9ECD010028FA94 /* RulesView.swift in Sources */,
+				DA1234567890123456789001,
 				01BCDB062C9ECD010028FA94 /* RuleProviderView.swift in Sources */,
 				0114F0CF2E5B60CB007C7AAC /* LogRateLimiter.swift in Sources */,
 				01BCDB072C9ECD010028FA94 /* SidebarItem.swift in Sources */,

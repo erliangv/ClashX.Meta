@@ -226,16 +226,29 @@ final class ConfigReloadManager {
         return restored != nil
     }
 
+    func saveRules(_ rules: [LocalRule], profile: String, original: [LocalRule], layout: RuleLayout? = nil, previous: RuleLayout? = nil) async -> String? {
+        await enqueueConfigOperation {
+            guard RemoteControlManager.selectConfig == nil, ConfigManager.shared.kernelState.isOperational,
+                  ConfigManager.selectConfigName == profile, LocalRule.saved == original,
+                  previous == nil || previous == RuleLayout.load(profile) else {
+                return "配置或规则已变化，或本地内核不可用。请重新打开编辑器。"
+            }
+            return await self.applyConfigUpdate(configName: nil, showNotification: false,
+                expectedConfig: profile, diagnoseTunDNS: false, candidate: rules, layout: layout)
+        }
+    }
+
     private func applyConfigUpdate(
         configName: String?,
         showNotification: Bool,
         expectedConfig: String?,
-        diagnoseTunDNS: Bool
+        diagnoseTunDNS: Bool,
+        candidate: [LocalRule]? = nil, layout: RuleLayout? = nil
     ) async -> ErrorString? {
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         // Only the explicit menu action enables reload diagnostics.
         let isManualLocalReload = diagnoseTunDNS && RemoteControlManager.selectConfig == nil
-        await AppDelegate.shared.startProxyCore()
+        if candidate == nil { await AppDelegate.shared.startProxyCore() }
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         guard ConfigManager.shared.kernelState.isOperational else {
             // This branch already declined to reload. Report the blocked
@@ -255,10 +268,11 @@ final class ConfigReloadManager {
         do {
             composed = try await ConfigOverride.shared.composeConfig(
                 configName: config,
-                diagnoseTunDNS: diagnoseTunDNS && RemoteControlManager.selectConfig == nil
+                diagnoseTunDNS: diagnoseTunDNS && RemoteControlManager.selectConfig == nil,
+                candidate: candidate, layout: layout
             )
         } catch is CancellationError {
-            return nil
+            return candidate == nil ? nil : "操作已取消"
         } catch {
             guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
             let message = error.localizedDescription
@@ -267,6 +281,7 @@ final class ConfigReloadManager {
         }
 
         // A background update must not reload a different profile chosen during I/O.
+        if candidate != nil, ConfigManager.selectConfigName != expectedConfig { return "当前配置已切换" }
         guard expectedConfig == nil || ConfigManager.selectConfigName == expectedConfig else { return nil }
         let outcome = await ApiRequest.requestConfigUpdate(configPath: composed.path)
         guard case .applied(let lanWarning) = outcome else {
@@ -275,6 +290,8 @@ final class ConfigReloadManager {
             return error
         }
 
+        if let candidate { LocalRule.saved = candidate }
+        layout?.save(config)
         if let newConfigName = configName {
             ConfigManager.selectConfigName = newConfigName
         }

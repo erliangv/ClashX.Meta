@@ -12,7 +12,7 @@ struct ConfigView: View {
 	@State var socks5Port: Int = 0
 	@State var mixedPort: Int = 0
 	@State var redirPort: Int = 0
-	@State var mode: ClashProxyMode = .direct
+	@EnvironmentObject var toolbarState: DashboardToolbarState
 	@State var logLevel: ClashLogLevel = .unknow
 	@State var allowLAN: Bool = false
 	@State var sniffer: Bool = false
@@ -24,7 +24,6 @@ struct ConfigView: View {
 	@State var interfaceName: String = "en0"
 	
 	@State private var hasLoadedConfig = false
-	@State private var isSwitchingMode = false
     @State private var isSettingAllowLAN = false
     @State private var isSettingTUN = false
     @State private var proxyPortDraft: [String: String] = [:]
@@ -35,8 +34,6 @@ struct ConfigView: View {
 	
 	var body: some View {
 		ScrollView {
-			modeView
-			
 			content1
 				.padding()
 
@@ -75,6 +72,7 @@ struct ConfigView: View {
 	@MainActor
 	func loadConfig() async {
 		hasLoadedConfig = false
+		toolbarState.configMode = nil
 		guard let config = await ApiRequest.requestConfig(), !Task.isCancelled else { return }
 		apply(config: config)
 	}
@@ -96,7 +94,7 @@ struct ConfigView: View {
 		socks5Port = config.socksPort
 		mixedPort = config.mixedPort
 		redirPort = config.redirPort
-		mode = config.mode
+		toolbarState.configMode = config.mode
 		logLevel = config.logLevel
 
 		allowLAN = config.allowLan
@@ -111,32 +109,6 @@ struct ConfigView: View {
 		hasLoadedConfig = true
 	}
 	
-	
-	var modeView: some View {
-		Picker("", selection: Binding(get: { mode }, set: { requestedMode in
-            guard hasLoadedConfig, !isSwitchingMode, requestedMode != mode else { return }
-            isSwitchingMode = true
-            Task { @MainActor in
-                defer { isSwitchingMode = false }
-                if await AppDelegate.shared.switchProxyMode(mode: requestedMode) {
-                    mode = requestedMode
-                }
-            }
-        })) {
-			ForEach([
-				ClashProxyMode.direct,
-				.rule,
-				.global
-			], id: \.self) {
-				Text($0.name).tag($0)
-			}
-		}
-		.disabled(isSwitchingMode)
-		.padding()
-		.controlSize(.large)
-		.labelsHidden()
-		.pickerStyle(.segmented)
-	}
 	
     private var runningProxyPorts: ProxyListenerPorts {
         ProxyListenerPorts(http: httpPort, socks5: socks5Port, mixed: mixedPort, redir: redirPort)
