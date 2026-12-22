@@ -133,6 +133,7 @@ final class ConfigOverride {
         let yamlString = try Self.readConfigText(at: URL(fileURLWithPath: configPath))
         guard var yaml = try? Yams.compose(yaml: yamlString) else { throw ComposeError.invalidYAML }
         try Task.checkCancellation()
+        Self.normalizeLegacyWebSocketOptions(&yaml)
         await applyOverrides(&yaml)
         let saved = await LocalRule.saved
         let skipped = try LocalRule.merge(candidate ?? saved, profile: configName, into: &yaml, layout: layout ?? .load(configName))
@@ -220,6 +221,45 @@ final class ConfigOverride {
                 ],
             ]
         }
+    }
+
+    /// Older Clash profiles stored WebSocket options directly on outbound proxies.
+    /// Normalize only these nodes, without changing the original subscription or listeners.
+    @discardableResult
+    static func normalizeLegacyWebSocketOptions(_ yaml: inout Node) -> Bool {
+        guard var proxies = yaml["proxies"]?.sequence else { return false }
+        var changed = false
+        for index in proxies.indices {
+            guard var proxy = proxies[index].mapping, proxy["network"]?.string == "ws" else { continue }
+            let legacyPath = proxy["ws-path"]
+            let legacyHeaders = proxy["ws-headers"]
+            guard legacyPath != nil || legacyHeaders != nil else { continue }
+            // Do not overwrite malformed canonical options or explicitly supplied fields.
+            var options: Node.Mapping
+            if let existing = proxy["ws-opts"], existing.null == nil {
+                guard let mapping = existing.mapping else { continue }
+                options = mapping
+            } else {
+                options = .init([])
+            }
+            var migrated = false
+            if let path = legacyPath, path.string != nil {
+                if options["path"] == nil { options["path"] = path }
+                proxy["ws-path"] = nil
+                migrated = true
+            }
+            if let headers = legacyHeaders, headers.mapping != nil {
+                if options["headers"] == nil { options["headers"] = headers }
+                proxy["ws-headers"] = nil
+                migrated = true
+            }
+            guard migrated else { continue }
+            proxy["ws-opts"] = .mapping(options)
+            proxies[index] = .mapping(proxy)
+            changed = true
+        }
+        if changed { yaml["proxies"] = .sequence(proxies) }
+        return changed
     }
 
     static func normalizeLegacyDNSEnable(_ yaml: inout Node) {

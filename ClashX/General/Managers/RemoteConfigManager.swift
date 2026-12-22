@@ -8,6 +8,7 @@
 
 import Cocoa
 import Darwin
+import Yams
 
 class RemoteConfigManager {
     var configs: [RemoteConfigModel] = []
@@ -327,7 +328,12 @@ class RemoteConfigManager {
     }
 
     static func verifyConfig(string: String) -> ErrorString? {
-        guard let confPath = createCacheConfig(string: string) else {
+        var effectiveConfig = string
+        if var yaml = try? Yams.compose(yaml: string), ConfigOverride.normalizeLegacyWebSocketOptions(&yaml) {
+            guard let normalized = try? Yams.serialize(node: yaml) else { return "Normalize legacy WebSocket options failed" }
+            effectiveConfig = normalized
+        }
+        guard let confPath = createCacheConfig(string: effectiveConfig) else {
             return "Create verify config file failed"
         }
         
