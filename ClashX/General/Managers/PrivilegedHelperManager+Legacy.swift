@@ -10,10 +10,26 @@ import Cocoa
 
 extension PrivilegedHelperManager {
     func getInstallScript() -> String {
-        let appPath = Bundle.main.bundlePath
+        let appPath = "'" + Bundle.main.bundlePath.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let bash = """
         #!/bin/bash
         set -e
+
+        appPath=\(appPath)
+        # Pin the approved client before changing the installed daemon. For
+        # ad-hoc builds the designated requirement contains its code hash;
+        # Developer ID builds retain their signer-based requirement.
+        /usr/bin/codesign --verify --strict "$appPath"
+        dr=$(/usr/bin/codesign -d -r- "$appPath" 2>&1 | /usr/bin/sed -n 's/^#* *designated => //p')
+        test -n "$dr"
+        for arch in arm64 x86_64; do
+            other=$(/usr/bin/codesign -d -r- --arch "$arch" "$appPath" 2>&1 | /usr/bin/sed -n 's/^#* *designated => //p')
+            if [ -n "$other" ] && [ "$other" != "$dr" ]; then
+                dr="($dr) or ($other)"
+            fi
+        done
+        requirement='identifier "com.metacubex.ClashX.meta" and ('"$dr"')'
+        /usr/bin/codesign --verify --strict --all-architectures -R="$requirement" "$appPath"
 
         plistPath=/Library/LaunchDaemons/\(PrivilegedHelperManager.machServiceName).plist
         rm -rf /Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)
@@ -26,7 +42,7 @@ extension PrivilegedHelperManager {
         mkdir -p /Library/PrivilegedHelperTools/
         rm -f /Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)
 
-        cp "\(appPath)/Contents/Library/LaunchServices/\(PrivilegedHelperManager.machServiceName)" "/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)"
+        cp "$appPath/Contents/Library/LaunchServices/\(PrivilegedHelperManager.machServiceName)" "/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)"
 
         echo '
         <?xml version="1.0" encoding="UTF-8"?>
@@ -50,6 +66,9 @@ extension PrivilegedHelperManager {
         </plist>
         ' > ${plistPath}
 
+        /usr/bin/plutil -insert EnvironmentVariables -xml '<dict/>' "$plistPath"
+        /usr/bin/plutil -insert EnvironmentVariables.CLASHX_HELPER_CLIENT_REQUIREMENT -string "$requirement" "$plistPath"
+        /bin/chmod 644 "$plistPath"
         launchctl load -w ${plistPath}
         """
         return bash

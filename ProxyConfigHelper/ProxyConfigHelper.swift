@@ -7,6 +7,7 @@
 
 import Cocoa
 import os.log
+import Security
 
 class ProxyConfigHelper: NSObject, NSXPCListenerDelegate {
 	private typealias RequestHandler = @Sendable (ProxyConfigHelperRequestEnvelope) async throws -> Data
@@ -43,8 +44,19 @@ class ProxyConfigHelper: NSObject, NSXPCListenerDelegate {
 	}
 	
 	func run() {
+		// launchd starts this privileged daemon outside the GUI session. Authenticate
+		// peers using the code requirement approved by the administrator at install
+		// time, rather than NSRunningApplication's session-specific PID lookup.
+		var validatedRequirement: SecRequirement?
+		guard let requirement = ProcessInfo.processInfo.environment["CLASHX_HELPER_CLIENT_REQUIREMENT"],
+			  !requirement.isEmpty,
+			  SecRequirementCreateWithString(requirement as CFString, [], &validatedRequirement) == errSecSuccess else {
+			os_log("ProxyConfigHelper missing or invalid installed client code requirement", type: .error)
+			return
+		}
+		listener.setConnectionCodeSigningRequirement(requirement)
 		listener.resume()
-		os_log("ProxyConfigHelper running")
+		os_log("ProxyConfigHelper running with installed client code requirement")
 		while !shouldQuit {
 			RunLoop.current.run(until: Date(timeIntervalSinceNow: shouldQuitCheckInterval))
 		 }
@@ -55,9 +67,8 @@ class ProxyConfigHelper: NSObject, NSXPCListenerDelegate {
 	
 	func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
 		
-		guard isValid(connection: newConnection) else {
-			return false
-		}
+		// NSXPCListener rejects peers that do not satisfy the pinned code requirement
+		// before calling this delegate.
 		
 		newConnection.exportedInterface = NSXPCInterface(with: ProxyConfigRemoteProcessProtocol.self)
 		newConnection.exportedObject = self
@@ -72,20 +83,13 @@ class ProxyConfigHelper: NSObject, NSXPCListenerDelegate {
 		}
 		
 		connections.append(newConnection)
+		os_log("Accepted XPC client pid=%{public}d", type: .info, newConnection.processIdentifier)
 		newConnection.resume()
 		
 		return true
 	}
 	
-	private func isValid(connection: NSXPCConnection) -> Bool {
-		guard let app = NSRunningApplication(processIdentifier: connection.processIdentifier),
-			  let bundleIdentifier = app.bundleIdentifier,
-			  bundleIdentifier == "com.metacubex.ClashX.meta"
-		else {
-			return false
-		}
-		return true
-	}
+
 	
 }
 
