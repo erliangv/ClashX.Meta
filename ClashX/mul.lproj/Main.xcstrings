@@ -1424,25 +1424,25 @@
       }
     },
     "I2P-Wd-Ns7.title" : {
-      "comment" : "Class = \"NSMenuItem\"; title = \"Update\"; ObjectID = \"I2P-Wd-Ns7\";",
+      "comment" : "Class = \"NSMenuItem\"; title = \"Update subscriptions\"; ObjectID = \"I2P-Wd-Ns7\";",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Update"
+            "value" : "Update subscriptions"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新"
+            "value" : "更新订阅"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新"
+            "value" : "更新訂閱"
           }
         }
       }

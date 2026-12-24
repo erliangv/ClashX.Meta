@@ -35,6 +35,9 @@ class RemoteConfigManager {
         if let encoded = try? encoder.encode(configs) {
             UserDefaults.standard.set(encoded, forKey: "kRemoteConfigs")
         }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .dashboardSubscriptionsChanged, object: nil)
+        }
     }
 
     func migrateOldRemoteConfig() {
@@ -104,6 +107,7 @@ class RemoteConfigManager {
                 }
                 Logger.log("[Auto Upgrade] Requesting \(config.name)")
                 config.updating = true
+                NotificationCenter.default.post(name: .dashboardSubscriptionsChanged, object: nil)
                 group.addTask { [weak self, weak config] in
                     guard let self, let config else { return }
                     let error = await RemoteConfigManager.updateConfig(config: config)
@@ -120,6 +124,7 @@ class RemoteConfigManager {
                                          error: String?,
                                          showNotification: Bool) async {
         config.updating = false
+        defer { NotificationCenter.default.post(name: .dashboardSubscriptionsChanged, object: nil) }
         if error == nil {
             config.updateTime = Date()
         }
@@ -185,7 +190,7 @@ class RemoteConfigManager {
     private static func getRemoteConfigData(
         config: RemoteConfigModel,
         session: URLSession = .shared
-    ) async -> Result<(content: String, suggestedFilename: String?), SubscriptionDownloadError> {
+    ) async -> Result<(content: String, suggestedFilename: String?, usage: RemoteSubscriptionUsage?), SubscriptionDownloadError> {
         guard let url = URL(string: config.url),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host, !host.isEmpty else {
@@ -208,14 +213,14 @@ class RemoteConfigManager {
                   body.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted) != nil else {
                 return .failure(.invalidBody)
             }
-            return .success((body, response.suggestedFilename))
+            return .success((body, response.suggestedFilename, RemoteSubscriptionUsage.parse(http.value(forHTTPHeaderField: "Subscription-Userinfo"))))
         } catch {
             return .failure(.transport)
         }
     }
 
     static func updateConfig(config: RemoteConfigModel) async -> String? {
-        let download: (content: String, suggestedFilename: String?)
+        let download: (content: String, suggestedFilename: String?, usage: RemoteSubscriptionUsage?)
         switch await getRemoteConfigData(config: config) {
         case .success(let result):
             download = result
@@ -272,6 +277,7 @@ class RemoteConfigManager {
             let usedSuggestion = try saveSubscription(newConfig, fallback: fallback, preferred: preferred)
             if usedSuggestion, let suggestion { config.name = suggestion }
             config.isPlaceHolderName = false
+            config.subscriptionUsage = download.usage
             saveError = nil
         } catch {
             saveError = error.localizedDescription

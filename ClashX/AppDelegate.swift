@@ -54,10 +54,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @IBOutlet var socksPortMenuItem: NSMenuItem!
     @IBOutlet var apiPortMenuItem: NSMenuItem!
     @IBOutlet var ipMenuItem: NSMenuItem!
-    @IBOutlet var remoteConfigAutoupdateMenuItem: NSMenuItem!
     @IBOutlet var copyExportCommandMenuItem: NSMenuItem!
     @IBOutlet var copyExportCommandExternalMenuItem: NSMenuItem!
-    @IBOutlet var externalControlSeparator: NSMenuItem!
     @IBOutlet var connectionsMenuItem: NSMenuItem!
 
     @IBOutlet var tunModeMenuItem: NSMenuItem!
@@ -157,7 +155,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupNetworkNotifier()
         registCrashLogger()
         KeyboardShortCutManager.setup()
-        await RemoteControlManager.setupMenuItem(separator: externalControlSeparator)
+        await RemoteControlManager.setup()
     }
 
     
@@ -223,7 +221,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func setupStatusMenuItemData() {
-        installConnectionPolicyMenuItem()
         if let menu = showNetSpeedIndicatorMenuItem.menu,
            let index = menu.items.firstIndex(of: showNetSpeedIndicatorMenuItem),
            hideStatusBarIconMenuItem.menu == nil {
@@ -358,7 +355,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.autoStartMenuItem.state = enable ? .on : .off
             }).disposed(by: disposeBag)
 
-        remoteConfigAutoupdateMenuItem.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
 
     }
 
@@ -726,20 +722,12 @@ extension AppDelegate {
         }
     }
 
-    @IBAction func actionAutoUpdateRemoteConfig(_ sender: NSMenuItem) {
-        RemoteConfigManager.autoUpdateEnable.toggle()
-        sender.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
-    }
-
     @IBAction func actionUpdateRemoteConfig(_ sender: Any) {
         Task {
             await RemoteConfigManager.shared.updateCheck(ignoreTimeLimit: true, showNotification: true)
         }
     }
 
-    @IBAction func actionSetUpdateInterval(_ sender: Any) {
-        RemoteConfigManager.showAdd()
-    }
 
 }
 
@@ -901,9 +889,6 @@ extension AppDelegate: NSMenuItemValidation {
             guard let updater = updaterController?.updater else { return false }
             menuItem.state = updater.automaticallyDownloadsUpdates ? .on : .off
             return updater.allowsAutomaticUpdates && !automaticInstallationIsOverridden
-        case #selector(actionAutoUpdateRemoteConfig(_:)):
-            menuItem.state = RemoteConfigManager.autoUpdateEnable ? .on : .off
-            return true
         default:
             return true
         }
@@ -973,7 +958,7 @@ extension AppDelegate {
 
             let name = components.queryItems?.first(where: { $0.name == "name" })?.value
             Task { @MainActor in
-                _ = RemoteConfigViewController.enqueueImport(url: url, name: name)
+                DashboardSubscriptionImportQueue.shared.enqueue(url: url, name: name)
                 self.showPendingSubscriptionImport()
             }
         } else if host == "dashboard", let tab = SidebarItem.fromDashboardLink(components) {
@@ -998,37 +983,7 @@ extension AppDelegate {
     @MainActor
     private func showPendingSubscriptionImport() {
         guard statusMenuInitialized, ExitManager.shared.quitState == .idle,
-              let importMenu = remoteConfigAutoupdateMenuItem?.menu, !importMenu.items.isEmpty
-        else { return }
-        RemoteConfigViewController.presentPendingImportIfNeeded {
-            importMenu.performActionForItem(at: 0)
-        }
-    }
-
-    @MainActor
-    private func installConnectionPolicyMenuItem() {
-        guard let menu = configSeparatorLine.menu,
-              let reloadIndex = menu.items.firstIndex(where: {
-                  $0.action == #selector(actionUpdateConfig(_:))
-              }),
-              !menu.items.contains(where: { $0.action == #selector(toggleKeepConnectionsOnRoutingChanges(_:)) })
-        else { return }
-
-        let item = NSMenuItem(
-            title: NSLocalizedString("Keep Connections on Proxy or Profile Changes", comment: ""),
-            action: #selector(toggleKeepConnectionsOnRoutingChanges(_:)),
-            keyEquivalent: "")
-        item.toolTip = NSLocalizedString(
-            "Existing connections can keep their original route. A core restart can still disconnect them.",
-            comment: "")
-        item.target = self
-        item.state = ConnectionManager.keepConnectionsOnRoutingChanges ? .on : .off
-        menu.insertItem(item, at: reloadIndex + 1)
-    }
-
-    @objc @MainActor
-    private func toggleKeepConnectionsOnRoutingChanges(_ sender: NSMenuItem) {
-        ConnectionManager.keepConnectionsOnRoutingChanges.toggle()
-        sender.state = ConnectionManager.keepConnectionsOnRoutingChanges ? .on : .off
+              DashboardSubscriptionImportQueue.shared.hasPending else { return }
+        DashboardManager.shared.showNativePage(.config)
     }
 }

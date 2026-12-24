@@ -77,6 +77,7 @@ extension DashboardManager {
         showSwiftUIWindow(nil)
         if let nativeDashboard = dashboardWindowController?.window?.contentViewController as? DashboardSplitViewController {
             nativeDashboard.dashboardModel.chromeState.selection = tab
+            if tab == .config { nativeDashboard.dashboardModel.chromeState.configContentSegment = .profiles }
         }
     }
 

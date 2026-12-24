@@ -15,6 +15,7 @@ extension NSToolbarItem.Identifier {
 	static let dashSegmentedProxies = NSToolbarItem.Identifier("DashSegmentedProxies")
 	static let dashSegmentedRules = NSToolbarItem.Identifier("DashSegmentedRules")
 	static let dashSegmentedConns = NSToolbarItem.Identifier("DashSegmentedConns")
+	static let dashSegmentedConfig = NSToolbarItem.Identifier("DashSegmentedConfig")
 	static let dashUpdateAllProxies = NSToolbarItem.Identifier("DashUpdateAllProxies")
 	static let dashUpdateAllRules = NSToolbarItem.Identifier("DashUpdateAllRules")
 	static let dashAddRule = NSToolbarItem.Identifier("DashAddRule")
@@ -107,7 +108,8 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 		var ids: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
 		switch chromeState.selection {
 		case .config:
-			ids.append(contentsOf: [.dashMode, .flexibleSpace])
+			ids.append(contentsOf: [.dashSegmentedConfig, .flexibleSpace])
+			if chromeState.configContentSegment == .core { ids.append(.dashMode) }
 		case .proxies:
 			ids.append(contentsOf: [.dashSegmentedProxies, .flexibleSpace])
 			if chromeState.proxyContentSegment == .proxyProviders { ids.append(.dashUpdateAllProxies) }
@@ -293,6 +295,17 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 				self.updateToolbar(.diff)
 			}
 			.store(in: &cancellables)
+
+        chromeState.$configContentSegment
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] segment in
+                guard let self else { return }
+                if let control = self.cachedControl(.dashSegmentedConfig) as? NSSegmentedControl {
+                    control.selectedSegment = ConfigContentSegment.allCases.firstIndex(of: segment) ?? 0
+                }
+                self.updateToolbar(.diff)
+            }
+            .store(in: &cancellables)
 
 		chromeState.$isUpdatingProxyProviders
 			.receive(on: DispatchQueue.main)
@@ -683,6 +696,13 @@ final class DashboardToolbarController: NSObject, NSMenuDelegate {
 			                         selectedIndex: chromeState.ruleContentSegment == .ruleList ? 0 : 1) { [weak self] index in
 				self?.chromeState.ruleContentSegment = index == 0 ? .ruleList : .ruleProviders
 			}
+        case .dashSegmentedConfig:
+            item = makeSegmentedItem(id: .dashSegmentedConfig,
+                                     titles: ConfigContentSegment.allCases.map(\.title),
+                                     selectedIndex: ConfigContentSegment.allCases.firstIndex(of: chromeState.configContentSegment) ?? 0) { [weak self] index in
+                guard ConfigContentSegment.allCases.indices.contains(index) else { return }
+                self?.chromeState.configContentSegment = ConfigContentSegment.allCases[index]
+            }
 		case .dashSegmentedConns:
 			let seg = NSSegmentedControl(labels: [
 				"\(NSLocalizedString("Active", comment: "")) \(connsStorage.conns.count)",
@@ -927,7 +947,7 @@ extension DashboardToolbarController: NSToolbarDelegate {
 	func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
 		[
 			.toggleSidebar, .sidebarTrackingSeparator,
-			.dashSegmentedProxies, .dashSegmentedRules, .dashSegmentedConns,
+			.dashSegmentedProxies, .dashSegmentedRules, .dashSegmentedConns, .dashSegmentedConfig,
 			.dashAddRule,
 			.dashMode, .dashUndoRules, .dashApplyRules,
 			.dashUpdateAllProxies, .dashUpdateAllRules, .dashHideNames, .dashSearch,

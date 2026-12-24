@@ -34,7 +34,7 @@ class RemoteControlManager {
             if let encoded = try? JSONEncoder().encode(configs) {
                 UserDefaults.standard.set(encoded, forKey: "kRemoteControls")
             }
-            updateMenuItems()
+            NotificationCenter.default.post(name: .dashboardControllersChanged, object: nil)
         }
     }
 
@@ -43,8 +43,6 @@ class RemoteControlManager {
             Recorder.selected = selectConfig?.uuid ?? ""
         }
     }
-
-    private static var menuSeparator: NSMenuItem?
 
     static func loadConfig() -> [RemoteControl] {
         if let savedConfigs = UserDefaults.standard.object(forKey: "kRemoteControls") as? Data {
@@ -59,52 +57,21 @@ class RemoteControlManager {
     }
 
     @MainActor
-    static func setupMenuItem(separator: NSMenuItem) async {
-        menuSeparator = separator
-        updateMenuItems()
+    static func setup() async {
         updateDropDownMenuItems()
         try? await Task.sleep(seconds: 0.5)
-        RemoteControlManager.recoverSelection()
-    }
-
-    private static func recoverSelection() {
-        if !Recorder.selected.isEmpty {
-            if let config = configs.first(where: { $0.uuid == Recorder.selected }) {
-                selectConfig = config
-                updateRemoteControl()
-                updateMenuItems()
-            } else {
-                Recorder.selected = ""
-            }
+        if let config = configs.first(where: { $0.uuid == Recorder.selected }) {
+            select(config)
+        } else {
+            Recorder.selected = ""
         }
     }
 
-    static func updateMenuItems() {
-        guard let separator = menuSeparator, let menu = separator.menu else { return }
-        let idx = menu.index(of: separator)
-        for _ in 0 ..< idx {
-            menu.removeItem(at: 0)
-        }
-
-        for model in configs.reversed() {
-            let item = ExternalControlMenuItem(model: model)
-            item.state = (selectConfig?.uuid == model.uuid) ? .on : .off
-            item.target = self
-            item.action = #selector(didSelectMenuItem(sender:))
-            menu.insertItem(item, at: 0)
-        }
-
-        let item = ExternalControlMenuItem.createNoneItem()
-        item.target = self
-        item.action = #selector(didSelectMenuItem(sender:))
-        item.state = selectConfig == nil ? .on : .off
-        menu.insertItem(item, at: 0)
-    }
-
-    @objc static func didSelectMenuItem(sender: ExternalControlMenuItem) {
-        selectConfig = sender.model
+    @MainActor
+    static func select(_ config: RemoteControl?) {
+        selectConfig = config
         updateRemoteControl()
-        updateMenuItems()
+        NotificationCenter.default.post(name: .dashboardControllersChanged, object: nil)
     }
 
     static func updateRemoteControl() {
@@ -132,26 +99,5 @@ class RemoteControlManager {
         [d.copyExportCommandMenuItem, d.copyExportCommandExternalMenuItem, d.proxySettingMenuItem, d.tunModeMenuItem].forEach {
             $0?.isEnabled = enable
         }
-    }
-}
-
-class ExternalControlMenuItem: NSMenuItem {
-    var model: RemoteControl?
-    init(model: RemoteControl) {
-        super.init(title: model.name, action: nil, keyEquivalent: "")
-        self.model = model
-    }
-
-    private init(title: String) {
-        super.init(title: title, action: nil, keyEquivalent: "")
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    static func createNoneItem() -> ExternalControlMenuItem {
-        return ExternalControlMenuItem(title: "None")
     }
 }

@@ -32,7 +32,8 @@ struct DashboardView: View {
 		DashboardSelectedPageView(
 			selection: chromeState.selection,
 			proxyContentSegment: chromeState.proxyContentSegment,
-			ruleContentSegment: chromeState.ruleContentSegment
+			ruleContentSegment: chromeState.ruleContentSegment,
+			configContentSegment: chromeState.configContentSegment
 		)
 		.id(detailReloadID)
 		.environmentObject(apiDatasStorage.overviewData)
@@ -66,6 +67,8 @@ struct DashboardView: View {
 				chromeState.proxyContentSegment = .proxyList
 			} else if newValue == .rules, chromeState.ruleContentSegment != .ruleList {
 				chromeState.ruleContentSegment = .ruleList
+			} else if newValue == .config {
+				chromeState.configContentSegment = .profiles
 			}
 		}
 		.onChange(of: toolbarState.searchText) { newValue in
@@ -75,6 +78,7 @@ struct DashboardView: View {
 			hideProxyNames.hide = newValue
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .reloadDashboard)) { _ in
+			if chromeState.selection == .config { return }
 			if toolbarState.applyingRules && chromeState.selection == .rules && chromeState.ruleContentSegment == .ruleList { return }
 			detailReloadID = UUID()
 		}
@@ -85,6 +89,7 @@ private struct DashboardSelectedPageView: View {
 	let selection: SidebarItem?
 	let proxyContentSegment: ProxyContentSegment
 	let ruleContentSegment: RuleContentSegment
+	let configContentSegment: ConfigContentSegment
 
 	var body: some View {
 		NavigationStack {
@@ -108,7 +113,7 @@ private struct DashboardSelectedPageView: View {
 			case .conns:
 				ConnectionsView()
 			case .config:
-				ConfigView()
+				ConfigView(segment: configContentSegment)
 			case .logs:
 				LogsView()
 			case .none:

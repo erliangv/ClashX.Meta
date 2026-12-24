@@ -26,11 +26,21 @@ enum RuleContentSegment: String, CaseIterable, Identifiable {
 	var title: String { NSLocalizedString(rawValue, comment: "") }
 }
 
+enum ConfigContentSegment: String, CaseIterable, Identifiable {
+    case profiles = "Profiles"
+    case core = "Core Configuration"
+    case controllers = "Remote Controllers"
+
+    var id: String { rawValue }
+    var title: String { NSLocalizedString(rawValue, comment: "") }
+}
+
 @MainActor
 final class DashboardChromeState: ObservableObject {
 	@Published var selection: SidebarItem? = .overview
 	@Published var proxyContentSegment: ProxyContentSegment = .proxyList
 	@Published var ruleContentSegment: RuleContentSegment = .ruleList
+	@Published var configContentSegment: ConfigContentSegment = .profiles
 	@Published var columnVisibility: NavigationSplitViewVisibility = .automatic
 	@Published var isUpdatingRuleProviders = false
 	@Published var isUpdatingProxyProviders = false
