@@ -17,6 +17,70 @@
         }
       }
     },
+    "The local controller is unavailable. Could not change TUN stack." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地控制器不可用，无法切换 TUN IP 栈。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機控制器無法使用，無法切換 TUN IP 堆疊。"
+          }
+        }
+      }
+    },
+    "Mihomo did not confirm the requested TUN stack. Check the running configuration." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未确认所选 TUN IP 栈，请检查运行配置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mihomo 未確認所選 TUN IP 堆疊，請檢查執行設定。"
+          }
+        }
+      }
+    },
+    "Could not change TUN stack" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法切换 TUN IP 栈"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法切換 TUN IP 堆疊"
+          }
+        }
+      }
+    },
+    "Changing the TUN stack may briefly interrupt connections." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换 TUN IP 栈可能短暂中断现有连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換 TUN IP 堆疊可能短暫中斷現有連線。"
+          }
+        }
+      }
+    },
     "Local Profiles" : {
       "localizations" : {
         "zh-Hans" : {

@@ -132,6 +132,63 @@ final class ConfigReloadManager {
     }
 
     @discardableResult
+    func setTunStack(_ requested: ClashTunStack) async -> ErrorString? {
+        let unavailable = NSLocalizedString("The local controller is unavailable. Could not change TUN stack.", comment: "")
+        let rejected = NSLocalizedString("Mihomo did not confirm the requested TUN stack. Check the running configuration.", comment: "")
+        guard RemoteControlManager.selectConfig == nil, ConfigManager.shared.kernelState.isOperational,
+              !ProxyManager.shared.isApplyingUserTunChange else { return unavailable }
+        let session = ApiRequestTransport.LocalCoreSession.current
+        return await enqueueConfigOperation {
+            guard RemoteControlManager.selectConfig == nil,
+                  session == ApiRequestTransport.LocalCoreSession.current,
+                  !ProxyManager.shared.isApplyingUserTunChange,
+                  let previous = await ApiRequest.localListenerConfig(in: session) else { return unavailable }
+            guard RemoteControlManager.selectConfig == nil,
+                  session == ApiRequestTransport.LocalCoreSession.current,
+                  !ProxyManager.shared.isApplyingUserTunChange else { return unavailable }
+            let oldStack = ClashTunStack(rawValue: previous.tun.stack.lowercased())
+            if oldStack == requested { return nil }
+
+            let originalIntent = ProxyManager.shared.state.intent
+            let originalSuspend = ProxyManager.shared.state.suspend
+            Logger.log("TUN stack change: \(previous.tun.stack) -> \(requested.title), preserve enable=\(previous.tun.enable)")
+            let accepted = await ApiRequest.patchLocalTunStack(requested, enable: previous.tun.enable, in: session)
+            let observed = await ApiRequest.localListenerConfig(in: session)
+            guard RemoteControlManager.selectConfig == nil,
+                  session == ApiRequestTransport.LocalCoreSession.current else { return unavailable }
+            Logger.log("TUN stack result: accepted=\(accepted), stack=\(observed?.tun.stack ?? "unknown"), enable=\(String(describing: observed?.tun.enable))")
+            let intentUnchanged = !ProxyManager.shared.isApplyingUserTunChange &&
+                ProxyManager.shared.state.intent.tunEnabled == originalIntent.tunEnabled &&
+                ProxyManager.shared.state.intent.tunOverridden == originalIntent.tunOverridden &&
+                ProxyManager.shared.state.suspend == originalSuspend
+            // GET is authoritative even if the PATCH response was interrupted
+            // while the adapter was recreating routes.
+            if intentUnchanged, let observed,
+               ClashTunStack(rawValue: observed.tun.stack.lowercased()) == requested,
+               observed.tun.enable == previous.tun.enable {
+                ConfigOverride.shared.tunStack = requested
+                ConfigManager.shared.currentConfig = observed
+                await ProxyManager.shared.syncTunState(from: observed)
+                return nil
+            }
+
+            // A failed/unconfirmed switch must not become the saved override.
+            // Restore both prior settings when the user's TUN intent has not
+            // changed. Never undo a simultaneous user toggle or SSID change.
+            if let oldStack, intentUnchanged {
+                _ = await ApiRequest.patchLocalTunStack(oldStack, enable: previous.tun.enable, in: session)
+            }
+            let actual = await ApiRequest.localListenerConfig(in: session)
+            if RemoteControlManager.selectConfig == nil,
+               session == ApiRequestTransport.LocalCoreSession.current, let actual {
+                ConfigManager.shared.currentConfig = actual
+                await ProxyManager.shared.syncTunState(from: actual)
+            }
+            return rejected
+        }
+    }
+
+    @discardableResult
     func setProxyListenerPorts(_ requested: ProxyListenerPorts) async -> ErrorString? {
         let localOnly = NSLocalizedString("Proxy ports can only be edited on the local controller.", comment: "")
         guard RemoteControlManager.selectConfig == nil else { return localOnly }

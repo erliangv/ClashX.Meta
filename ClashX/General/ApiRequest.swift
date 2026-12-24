@@ -141,6 +141,18 @@ class ApiRequest {
         return response.httpResponse?.statusCode == 204
     }
 
+    static func patchLocalTunStack(_ stack: ClashTunStack, enable: Bool,
+                                   in session: ApiRequestTransport.LocalCoreSession) async -> Bool {
+        // Mihomo's tun PATCH schema uses a non-optional Bool for enable.
+        // Omitting it while changing the stack disables a running TUN.
+        let tun: [String: Any] = ["stack": stack.rawValue, "enable": enable]
+        let response = await ApiRequestTransport.req(
+            "/configs", method: .PATCH, parameters: ["tun": tun], encoding: .json,
+            requiresLocalCore: true, timeout: .seconds(15), localSession: session
+        ).validate().response
+        return response.error == nil && response.httpResponse?.statusCode == 204
+    }
+
     static func requestConfigUpdate(configName: String) async -> ErrorString? {
         do {
             let path = try await ConfigOverride.shared.composeConfig(configName: configName)

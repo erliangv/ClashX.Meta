@@ -50,6 +50,17 @@ final class ConfigOverride {
         }
     }
 
+    var tunStack: ClashTunStack? {
+        get { UserDefaults.standard.string(forKey: "overrideTunStack").flatMap(ClashTunStack.init(rawValue:)) }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue.rawValue, forKey: "overrideTunStack")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "overrideTunStack")
+            }
+        }
+    }
+
     @MainActor
     var tunEnable: Bool? {
         let intent = ProxyManager.shared.state.intent
@@ -170,7 +181,7 @@ final class ConfigOverride {
         }
         applySnifferOverride(&yaml)
         Self.normalizeLegacyDNSEnable(&yaml)
-        Self.applyTunOverride(&yaml, enable: tunEnable)
+        Self.applyTunOverride(&yaml, enable: tunEnable, stack: tunStack)
     }
 
     static func applyBundledDashboardPolicy(_ yaml: inout Node, isLocalBundledDashboard: Bool) {
@@ -272,12 +283,15 @@ final class ConfigOverride {
         yaml["dns"] = .mapping(dns)
     }
 
-    static func applyTunOverride(_ yaml: inout Node, enable: Bool?) {
+    static func applyTunOverride(_ yaml: inout Node, enable: Bool?, stack: ClashTunStack? = nil) {
         let dnsEnabled = yaml["dns"]?["enable"]?.bool == true
         if let tun = yaml["tun"], tun.null == nil {
             guard tun.mapping != nil else { return }
             if let enable {
                 yaml["tun"]?["enable"] = .init("\(enable)")
+            }
+            if let stack {
+                yaml["tun"]?["stack"] = .init(stack.rawValue)
             }
             let dnsMode = tun["dns-mode"]?.string
             if !dnsEnabled, tun["dns-hijack"] == nil, dnsMode == nil || dnsMode == "disabled" {
@@ -285,7 +299,7 @@ final class ConfigOverride {
                 // intercepts requests even when its DNS service is disabled.
                 yaml["tun"]?["dns-hijack"] = []
             }
-        } else if yaml["tun"] == nil || enable != nil {
+        } else if yaml["tun"] == nil || enable != nil || stack != nil {
             let hijack: Node = dnsEnabled ? ["any:53", "tcp://any:53"] : []
             yaml["tun"] = [
                 "enable": .init("\(enable ?? false)"),
@@ -293,6 +307,9 @@ final class ConfigOverride {
                 "auto-detect-interface": "true",
                 "dns-hijack": hijack,
             ]
+            if let stack {
+                yaml["tun"]?["stack"] = .init(stack.rawValue)
+            }
         }
     }
 

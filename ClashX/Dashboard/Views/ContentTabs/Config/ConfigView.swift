@@ -27,6 +27,8 @@ struct ConfigView: View {
 	@State private var hasLoadedConfig = false
     @State private var isSettingAllowLAN = false
     @State private var isSettingTUN = false
+    @State private var isSettingTunStack = false
+    @State private var tunStackError: String?
     @State private var proxyPortDraft: [String: String] = [:]
     @State private var isApplyingProxyPorts = false
     @State private var proxyPortError: String?
@@ -64,6 +66,14 @@ struct ConfigView: View {
             Button("OK", role: .cancel) { proxyPortError = nil }
         } message: {
             Text(proxyPortError ?? "")
+        }
+        .alert("Could not change TUN stack", isPresented: Binding(
+            get: { tunStackError != nil },
+            set: { if !$0 { tunStackError = nil } }
+        )) {
+            Button("OK", role: .cancel) { tunStackError = nil }
+        } message: {
+            Text(tunStackError ?? "")
         }
         .task(id: segment) { if segment == .core { await loadConfig() } }
         .onReceive(NotificationCenter.default.publisher(for: .reloadDashboard)) { _ in
@@ -228,7 +238,7 @@ struct ConfigView: View {
                 .onReceive(ProxyManager.shared.$isApplyingUserTunChange) { isPending in
                     isSettingTUN = isPending
                 }
-                .disabled(isSettingTUN)
+                .disabled(isSettingTUN || isSettingTunStack)
                 .onReceive(ProxyManager.shared.$runtimeTunActive) { newRuntimeTunActive in
                     guard hasLoadedConfig, enableTUNDevice != newRuntimeTunActive else { return }
                     enableTUNDevice = newRuntimeTunActive
@@ -236,19 +246,32 @@ struct ConfigView: View {
 			}
 			
 			
-			ConfigItemView(name: "TUN IP Stack") {
-//				Picker("", selection: $tunIPStack) {
-//					ForEach(["gVisor", "System", "LWIP"], id: \.self) {
-//						Text($0)
-//					}
-//				}
-//				.pickerStyle(.menu)
-				
-				Text(tunIPStack)
-					.font(.system(size: 17))
-			}
-			
-			
+            ConfigItemView(name: "TUN IP Stack") {
+                Picker("TUN IP Stack", selection: Binding(
+                    get: { tunIPStack.lowercased() },
+                    set: { value in
+                        guard let stack = ClashTunStack(rawValue: value),
+                              value != tunIPStack.lowercased(),
+                              !isSettingTunStack, !isSettingTUN else { return }
+                        isSettingTunStack = true
+                        Task { @MainActor in
+                            defer { isSettingTunStack = false }
+                            let failure = await ConfigReloadManager.shared.setTunStack(stack)
+                            await refreshConfig()
+                            tunStackError = failure
+                        }
+                    }
+                )) {
+                    ForEach(ClashTunStack.allCases, id: \.rawValue) { stack in
+                        Text(stack.title).tag(stack.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .disabled(isSettingTUN || isSettingTunStack || RemoteControlManager.selectConfig != nil)
+                .help("Changing the TUN stack may briefly interrupt connections.")
+            }
+
 			ConfigItemView(name: "Device Name") {
 				Text(deviceName)
 					.font(.system(size: 17))

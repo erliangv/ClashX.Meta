@@ -34,6 +34,19 @@ enum ClashLogLevel: String, Codable {
     case unknow = "unknown"
 }
 
+enum ClashTunStack: String, CaseIterable {
+    case system, gvisor, mixed, mips
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .gvisor: return "gVisor"
+        case .mixed: return "Mixed"
+        case .mips: return "Mips"
+        }
+    }
+}
+
 class ClashConfig: Codable {
 	var port: Int
 	var socksPort: Int
