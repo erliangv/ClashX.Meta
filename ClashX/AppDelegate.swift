@@ -129,7 +129,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self.dashboardMenuItem.isHidden = true
             self.connectionsMenuItem.isHidden = true
         }
-        await AppVersionUtil.showUpgradeAlert()
+        await AppVersionUtil.clearWebCacheIfVersionChanged()
         ICloudManager.shared.setup()
 
         if WebPortalManager.hasWebProtal {
@@ -139,7 +139,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // install proxy helper
         _ = ClashResourceManager.check()
         await PrivilegedHelperManager.shared.checkInstall()
-        ConfigFileManager.copySampleConfigIfNeed()
 
         // claer not existed selected model
         await ConfigReloadManager.shared.removeUnExistProxyGroups()

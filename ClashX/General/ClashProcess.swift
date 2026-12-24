@@ -299,7 +299,9 @@ actor ClashProcess {
         }
 
         Logger.log("Using the default configuration for this session")
-        await ConfigFileManager.copySampleConfigIfNeed()
+        if !ICloudManager.shared.useICloudRelay.value {
+            await ConfigFileManager.copySampleConfigIfNeed()
+        }
         guard let fallbackPath = await ApiRequest.findConfigPath(configName: "config") else {
             throw StartMetaError.startMetaFailed(ConfigOverride.ComposeError.locationUnavailable.localizedDescription)
         }

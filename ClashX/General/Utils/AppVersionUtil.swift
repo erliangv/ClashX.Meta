@@ -12,10 +12,7 @@ class AppVersionUtil: NSObject {
     private static let shared = AppVersionUtil()
 
     private static let kLastVersionNumberKey = "com.clashX.lastVersionNumber"
-    private static let kConfigFolderMigrationTipKey = "ClashX_Meta_1.3.0_UpdateTips"
-    private static let configFolderMigrationTipInfo = "Config Floder migrated from\n~/.config/clash to\n~/.config/clash.meta"
-    private static let configFolderMigrationVersion = "1.3.0"
-    private static var hasHandledPostLaunchUpdateTips = false
+    private static var hasHandledWebCacheCleanup = false
 
     private let lastVersionNumber: String?
 
@@ -47,24 +44,10 @@ class AppVersionUtil: NSObject {
 
 extension AppVersionUtil {
     @MainActor
-    static func showUpgradeAlert() async {
-        guard !hasHandledPostLaunchUpdateTips,
-              let lastVersion = shared.lastVersionNumber,
-              hasVersionChanged else { return }
+    static func clearWebCacheIfVersionChanged() async {
+        guard !hasHandledWebCacheCleanup, !isFirstLaunch, hasVersionChanged else { return }
 
-        hasHandledPostLaunchUpdateTips = true
+        hasHandledWebCacheCleanup = true
         await WebCacheCleaner.clean()
-
-        guard lastVersion.compare(configFolderMigrationVersion, options: .numeric) == .orderedAscending,
-              !UserDefaults.standard.bool(forKey: kConfigFolderMigrationTipKey) else { return }
-
-        UserDefaults.standard.set(true, forKey: kConfigFolderMigrationTipKey)
-
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("Update Tips", comment: "")
-        alert.informativeText = configFolderMigrationTipInfo
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
-        alert.runModal()
     }
 }

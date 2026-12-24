@@ -31,26 +31,16 @@ private actor ICloudFileSystem {
         return (try? ConfigManager.configNames(in: documentsURL)) ?? []
     }
 
-    func ensureDefaultConfigIfNeeded(sampleConfigPath: String, defaultConfigPath: String) -> Bool {
+    func ensureDefaultConfigIfNeeded(sampleConfigPath: String) -> Bool {
         guard !Task.isCancelled, let documentsURL = getDocumentsURL(), !Task.isCancelled else {
             return false
         }
 
         do {
-            let seeded = try ICloudConfigBootstrap.seedIfNeeded(
+            _ = try ICloudConfigBootstrap.seedIfNeeded(
                 in: documentsURL,
                 sample: URL(fileURLWithPath: sampleConfigPath)
             )
-            if seeded, !FileManager.default.fileExists(atPath: defaultConfigPath) {
-                do {
-                    try FileManager.default.copyItem(atPath: sampleConfigPath, toPath: defaultConfigPath)
-                } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                    // Another startup task already created the local fallback.
-                } catch {
-                    // The local fallback is independent of cloud availability.
-                    logFileError(error, stage: "create local fallback")
-                }
-            }
             return true
         } catch {
             logFileError(error, stage: "prepare cloud default configuration")
@@ -141,9 +131,7 @@ class ICloudManager {
             return
         }
 
-        let prepared = await fileSystem.ensureDefaultConfigIfNeeded(
-            sampleConfigPath: sampleConfigPath, defaultConfigPath: kDefaultConfigFilePath
-        )
+        let prepared = await fileSystem.ensureDefaultConfigIfNeeded(sampleConfigPath: sampleConfigPath)
         guard !Task.isCancelled else { return }
         if !prepared { icloudAvailable = false }
     }
