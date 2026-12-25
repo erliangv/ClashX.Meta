@@ -18,7 +18,7 @@
 
 ## 安装
 
-可以从 [Release](https://github.com/MetaCubeX/Clash.Meta/releases) 页面下载。
+可以从本仓库的[最新发布页](https://github.com/erliangv/ClashX.Meta/releases/latest)下载 macOS 应用。
 
 ## 构建
 

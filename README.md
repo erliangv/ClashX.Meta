@@ -20,7 +20,7 @@ A rule based proxy for Mac based on [Mihomo](https://wiki.metacubex.one/).
 
 ## Install
 
-You can download from the [Release](https://github.com/MetaCubeX/Clash.Meta/releases) page.
+Download the macOS app from this fork’s [latest release](https://github.com/erliangv/ClashX.Meta/releases/latest).
 
 ## Build
 
