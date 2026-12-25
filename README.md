@@ -24,7 +24,7 @@ Bundled web dashboards are updated with ClashX Meta, not through the dashboardâ€
 
 This fork requires **macOS 13 Ventura or later**. The current builds do not run on macOS 11 Big Sur or macOS 12 Monterey.
 
-Download the upstream macOS app from [ClashX.Meta releases](https://github.com/MetaCubeX/ClashX.Meta/releases).
+Download the macOS app from this forkâ€™s [latest release](https://github.com/erliangv/ClashX.Meta/releases/latest).
 
 ### If the app does not open
 

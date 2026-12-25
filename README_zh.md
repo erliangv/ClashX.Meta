@@ -22,7 +22,7 @@
 
 本分支最低支持 **macOS 13 Ventura**。当前构建无法在 macOS 11 Big Sur 或 macOS 12 Monterey 上运行。
 
-上游 macOS 应用可从 [ClashX.Meta 发布页](https://github.com/MetaCubeX/ClashX.Meta/releases) 下载。
+可以从本仓库的[最新发布页](https://github.com/erliangv/ClashX.Meta/releases/latest)下载 macOS 应用。
 
 ### 应用无法打开时
 
