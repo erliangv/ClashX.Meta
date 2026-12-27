@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "CMg-5M-aXD.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Core Manager…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内核管理…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "核心管理…"
+          }
+        }
+      }
+    },
     "uPd-ca-101.title" : {
       "comment" : "Class = \"NSMenuItem\"; title = \"Automatically Check for App Updates\"; ObjectID = \"uPd-ca-101\";",
       "extractionState" : "extracted_with_value",

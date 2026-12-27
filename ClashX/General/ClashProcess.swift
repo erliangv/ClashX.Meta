@@ -98,19 +98,16 @@ actor ClashProcess {
 	private var startTask: Task<Void, Never>?
     private var terminationRequested = false
 
-	private static func resolveLaunchPath(md5: String) -> (path: String?, err: String?) {
+    private static func resolveLaunchPath(md5: String, source: CoreSource = .selection) -> (path: String?, err: String?) {
 		Logger.log("Get launchPath")
 		
-		guard let alphaCorePath = Paths.alphaCorePath(),
-			  let corePath = Paths.defaultCorePath() else {
+        guard let corePath = Paths.defaultCorePath() else {
 			return (nil, "Paths error")
 		}
 		
-		if ConfigManager.useAlphaCore {
-			if let _ = verifyCoreFile(alphaCorePath.path) {
-				return (alphaCorePath.path, nil)
-			}
-		}
+        if let url = source.verifiedURL {
+            return (url.path, nil)
+        }
 		
 		// Only replace the cached binary when the embedded version differs.
 		// A matching file must keep its inode and permissions across launches.
@@ -137,6 +134,24 @@ actor ClashProcess {
 	
 // MARK: start core
 	
+    private var appliedConfig = false
+
+    func switchCore(to source: CoreSource) async throws {
+        if let startTask { await startTask.value }
+        guard !terminationRequested, let delegate else { throw CancellationError() }
+        UserDefaults.standard.set(source.rawValue, forKey: CoreSource.key)
+        coreState = .stopped
+        await startIfNeeded(delegate: delegate)
+        guard !terminationRequested else { throw CancellationError() }
+        if !appliedConfig, coreState == .running, CoreSource.selection.url != nil {
+            // A binary can start successfully but reject the active profile.
+            await CoreSource.revert()
+            coreState = .stopped
+            await startIfNeeded(delegate: delegate)
+        }
+        guard appliedConfig else { throw StartMetaError.launchPathMissing }
+    }
+
     func prepareForTermination() {
         terminationRequested = true
         startTask?.cancel()
@@ -162,6 +177,7 @@ actor ClashProcess {
 	}
 
 	private func runStartSequence() async {
+        appliedConfig = false
 		defer {
 			startTask = nil
 		}
@@ -190,7 +206,18 @@ actor ClashProcess {
 			await MainActor.run {
 				ConfigManager.shared.kernelState = .starting
 			}
-			let res = try await startMeta(config, launchPath: launchPath)
+            let res: MetaServer
+            do {
+                res = try await startMeta(config, launchPath: launchPath)
+            } catch StartMetaError.startMetaFailed(let reason) where launchPath != Paths.defaultCorePath()?.path {
+                try Task.checkCancellation()
+                Logger.log("Core launch failed: \(reason)", level: .error)
+                await CoreSource.revert()
+                guard let fallback = Self.resolveLaunchPath(md5: Self.metaCoreMd5, source: .embedded).path else {
+                    throw StartMetaError.startMetaFailed(reason)
+                }
+                res = try await startMeta(config, launchPath: fallback)
+            }
             try Task.checkCancellation()
 			didStartCore = true
 			coreState = .running
@@ -209,6 +236,7 @@ actor ClashProcess {
 			await delegate?.clashProcess(self, didStartWith: res)
             try Task.checkCancellation()
 			try await pushInitConfig()
+            appliedConfig = true
 			Logger.log("Init config file success.")
 		} catch {
             guard !Task.isCancelled else { return }
@@ -223,7 +251,12 @@ actor ClashProcess {
             guard !Task.isCancelled else { return nil }
 
             let result = Self.resolveLaunchPath(md5: Self.metaCoreMd5)
-            if let path = result.path { return path }
+            if let path = result.path {
+                if CoreSource.selection != .embedded, path == Paths.defaultCorePath()?.path {
+                    await CoreSource.revert()
+                }
+                return path
+            }
 
             coreState = .stopped
             await MainActor.run { ConfigManager.shared.kernelState = .failedToStart }
@@ -496,6 +529,12 @@ actor ClashProcess {
 			Logger.log(error.localizedDescription)
 			return nil
 		}
+        // A selected executable may ignore -v and start a long-running service.
+        let timeout = DispatchWorkItem {
+            if proc.isRunning { proc.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timeout)
+        defer { timeout.cancel() }
         let data = drainOutput(pipe, keepTail: false)
         proc.waitUntilExit()
 

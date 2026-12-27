@@ -875,6 +875,14 @@
                                             <action selector="flushDNSCache:" target="Voe-Tx-rLC" id="ghQ-ZK-r9u"/>
                                         </connections>
                                     </menuItem>
+                                    <menuItem isSeparatorItem="YES" id="CFd-vQ-6Xy"/>
+                                    <menuItem title="Core Manager…" id="CMg-5M-aXD">
+                                        <modifierMask key="keyEquivalentModifierMask"/>
+                                        <connections>
+                                            <action selector="showCoreManager:" target="Voe-Tx-rLC" id="CMg-Ac-123"/>
+                                        </connections>
+                                    </menuItem>
+                                    <menuItem isSeparatorItem="YES" id="CFd-vQ-7Xy"/>
                                     <menuItem title="Proxy providers" id="4Jz-gx-7X9">
                                         <modifierMask key="keyEquivalentModifierMask"/>
                                         <menu key="submenu" title="Proxy providers" id="PXU-hU-r0O"/>

@@ -207,6 +207,7 @@
 		01FB594D303CA8C700DF219F /* DashboardRefreshTicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FB594C303CA8C700DF219F /* DashboardRefreshTicker.swift */; };
 		01FB594F303CAE7500DF219F /* OverviewStatCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FB594E303CAE7500DF219F /* OverviewStatCard.swift */; };
 		01FBC6312B9C2B0800810BFF /* ClashProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FBC62F2B9C2B0800810BFF /* ClashProcess.swift */; };
+		0ADC26312B9C2B0800810BFF /* CoreManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ADC262F2B9C2B0800810BFF /* CoreManager.swift */; };
 		A15E90012E5C9A1100C0FFEE /* Task+Sleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = A15E90002E5C9A1100C0FFEE /* Task+Sleep.swift */; };
 		F935B2FA23083EE6009E4D33 /* ProxySettingTool.m in Sources */ = {isa = PBXBuildFile; fileRef = F935B2F923083EE6009E4D33 /* ProxySettingTool.m */; };
 /* End PBXBuildFile section */
@@ -349,6 +350,7 @@
 		01FB594C303CA8C700DF219F /* DashboardRefreshTicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardRefreshTicker.swift; sourceTree = "<group>"; };
 		01FB594E303CAE7500DF219F /* OverviewStatCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewStatCard.swift; sourceTree = "<group>"; };
 		01FBC62F2B9C2B0800810BFF /* ClashProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClashProcess.swift; sourceTree = "<group>"; };
+		0ADC262F2B9C2B0800810BFF /* CoreManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreManager.swift; sourceTree = "<group>"; };
 		2753484F2A3082FD0077B458 /* TunModeSettingCommand.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TunModeSettingCommand.swift; sourceTree = "<group>"; };
 		4905A2C42A2058B000AEDA2E /* GlobalShortCutViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortCutViewController.swift; sourceTree = "<group>"; };
 		4905A2C92A20841B00AEDA2E /* NSView+Layout.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "NSView+Layout.swift"; sourceTree = "<group>"; };
@@ -718,6 +720,7 @@
 				015F1E90288E42A50052B20A /* ClashMetaConfig.swift */,
 				016BEAAF29D80102001586C5 /* AlphaMetaDownloader.swift */,
 				01FBC62F2B9C2B0800810BFF /* ClashProcess.swift */,
+				0ADC262F2B9C2B0800810BFF /* CoreManager.swift */,
 			);
 			path = General;
 			sourceTree = "<group>";
@@ -1166,6 +1169,7 @@
 				0197255A2CA15D6400C14E49 /* UserNotificationCenter.swift in Sources */,
 				01F336022AD10D0B0048AF77 /* SSIDSuspendTool.swift in Sources */,
 				01FBC6312B9C2B0800810BFF /* ClashProcess.swift in Sources */,
+				0ADC26312B9C2B0800810BFF /* CoreManager.swift in Sources */,
 				01F336032AD10D0B0048AF77 /* ProxyGroupMenu.swift in Sources */,
 				01F336042AD10D0B0048AF77 /* MenuItemFactory.swift in Sources */,
 				01F336052AD10D0B0048AF77 /* MetaTask.swift in Sources */,

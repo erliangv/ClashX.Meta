@@ -72,9 +72,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItemView: StatusItemViewProtocol!
 
     let clashProcess = ClashProcess()
+    private var hasAppliedCoreConfig = false
     let clashStatusTool = ClashStatusTool()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        CoreSource.migrateSelection()
         Logger.log("applicationWillFinishLaunching")
 
         signal(SIGPIPE, SIG_IGN)
@@ -498,7 +500,8 @@ extension AppDelegate: ClashProcessDelegate {
 	}
 	
     func clashProcessDidUpdateConfig(_ process: ClashProcess) async {
-        await ConfigReloadManager.shared.handleClashConfigUpdated(isInitialApply: true)
+        await ConfigReloadManager.shared.handleClashConfigUpdated(isInitialApply: !hasAppliedCoreConfig)
+        hasAppliedCoreConfig = true
 	}
 	
     func clashProcess(_ process: ClashProcess, didFailToStartWith error: Error) async {
@@ -745,6 +748,10 @@ extension AppDelegate {
         }
     }
 
+    @IBAction func showCoreManager(_ sender: NSMenuItem) {
+        CoreManagerWindow.show()
+    }
+
     @IBAction func updateGEO(_ sender: NSMenuItem) {
         Task {
             _ = await ApiRequest.updateGEO()
@@ -867,7 +874,7 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if !statusMenuInitialized {
             switch menuItem.action {
-            case #selector(actionMoreSetting(_:)), #selector(actionShowLog(_:)), #selector(actionQuit(_:)):
+            case #selector(showCoreManager(_:)), #selector(actionMoreSetting(_:)), #selector(actionShowLog(_:)), #selector(actionQuit(_:)):
                 return true
             default:
                 return false
