@@ -584,7 +584,7 @@ extension ApiRequest {
         let tun: Tun
     }
 
-    static func updateTun(enable: Bool, requiresLocalCore: Bool) async -> TunUpdateResult {
+    static func updateTun(enable: Bool, requiresLocalCore: Bool, timeout: TimeAmount? = nil) async -> TunUpdateResult {
         Logger.log("update tun:\(enable)", level: .debug)
         do {
             _ = try await req(
@@ -592,7 +592,8 @@ extension ApiRequest {
                 method: .PATCH,
                 parameters: ["tun": ["enable": enable]],
                 encoding: .json,
-                requiresLocalCore: requiresLocalCore
+                requiresLocalCore: requiresLocalCore,
+                timeout: timeout
             )
             .validate()
             .responseData

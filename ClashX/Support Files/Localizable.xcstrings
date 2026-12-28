@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Automatic Network Recovery" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动恢复网络"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動恢復網路"
+          }
+        }
+      }
+    },
+    "Check and recover the local core, system proxy and TUN after waking or changing networks." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在休眠唤醒或网络切换后检查并恢复本地内核、系统代理和 TUN。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在睡眠喚醒或網路切換後檢查並恢復本機核心、系統代理和 TUN。"
+          }
+        }
+      }
+    },
     "Bundled core" : {
       "localizations" : {
         "en" : {

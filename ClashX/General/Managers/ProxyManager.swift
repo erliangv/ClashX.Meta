@@ -62,6 +62,15 @@ final class ProxyManager: NSObject {
     private var pendingTunApply: Task<Bool, Never>?
     private var tunUserGeneration: UInt64 = 0
     @Published private(set) var isApplyingUserTunChange = false
+    private var systemProxyUserGeneration: UInt64 = 0
+    private var isApplyingUserSystemProxyChange = false
+    private var pendingNetworkProxyWrite: Task<Void, Never>?
+    private var lastNetworkTunRepair: TimeInterval?
+    private(set) var userActionRevision: UInt64 = 0
+
+    var isUserProxyChangeInFlight: Bool {
+        isApplyingUserTunChange || isApplyingUserSystemProxyChange
+    }
 
     var state: StateSnapshot {
         .init(intent: userIntent, runtime: runtimeState, suspend: suspendState)
@@ -145,14 +154,29 @@ final class ProxyManager: NSObject {
     // MARK: - User Actions
 
     func setSystemProxyEnabled(_ enabled: Bool) async {
-        guard RemoteControlManager.selectConfig == nil else { return }
+        guard RemoteControlManager.selectConfig == nil, ExitManager.shared.quitState == .idle else { return }
+        userActionRevision &+= 1
+        systemProxyUserGeneration &+= 1
+        let request = systemProxyUserGeneration
+        isApplyingUserSystemProxyChange = true
+        defer {
+            if request == systemProxyUserGeneration { isApplyingUserSystemProxyChange = false }
+        }
+        // An already-issued automatic helper write must finish before the
+        // user's new explicit action. A stale recovery cannot win afterward.
+        await pendingNetworkProxyWrite?.value
+        guard request == systemProxyUserGeneration,
+              RemoteControlManager.selectConfig == nil, ExitManager.shared.quitState == .idle else { return }
+        syncSystemProxyState()
         // Takeover branch: system proxy was set by another app.
         if runtimeState.systemProxySetByOther {
             if !enabled {
                 // User asks to disable: just clear the flag, do NOT touch the
                 // system proxy (it currently belongs to the other app).
                 runtimeState.systemProxySetByOther = false
-                notifyStateChanged()
+                var newIntent = userIntent
+                newIntent.systemProxyEnabled = false
+                setIntent(newIntent)
                 return
             }
             // enabled == true: user wants ClashX to reclaim.
@@ -205,6 +229,7 @@ final class ProxyManager: NSObject {
 
     func setTunEnabled(_ enabled: Bool) async {
         guard ExitManager.shared.quitState == .idle else { return }
+        userActionRevision &+= 1
         tunUserGeneration &+= 1
         let request = tunUserGeneration
         let controllerID = RemoteControlManager.selectConfig?.uuid
@@ -244,7 +269,7 @@ final class ProxyManager: NSObject {
     // MARK: - Unified Recovery Entry
 
     /// Reconcile all proxy states after config load, network change, or wakeup.
-    func reconcileState() async {
+    func reconcileState(preserveExternalProxy: Bool = false) async {
         await syncTunState()
         syncSystemProxyState()
         guard RemoteControlManager.selectConfig == nil else { return }
@@ -252,14 +277,145 @@ final class ProxyManager: NSObject {
         if suspendState.isSuspended {
             // SSID suspension applies to ClashX, not another app's proxy.
             if runtimeState.systemProxyActive {
-                _ = await disableSystemProxy(force: true)
+                if preserveExternalProxy, let config = ConfigManager.shared.currentConfig {
+                    await clearOwnedSystemProxyForRecovery(config)
+                } else {
+                    _ = await disableSystemProxy(force: true)
+                }
             }
             _ = await disableTun()
             return
         }
 
-        await reconcileSystemProxy()
+        if preserveExternalProxy, let config = ConfigManager.shared.currentConfig {
+            // SSID changes are also automatic network changes, not consent to
+            // reclaim an unrelated app's proxies. Use the same conservative
+            // all-service guard, while keeping explicit actions unchanged.
+            if userIntent.systemProxyEnabled && !runtimeState.systemProxyActive {
+                _ = await enableSystemProxy(skipSavingOriginal: true, recoveryAllowed: {
+                    !self.suspendState.isSuspended && self.userIntent.systemProxyEnabled &&
+                        !self.isUserProxyChangeInFlight &&
+                        NetworkChangeNotifier.canRestoreLocalProxy(for: config, previous: config)
+                })
+            } else if !userIntent.systemProxyEnabled && runtimeState.systemProxyActive {
+                await clearOwnedSystemProxyForRecovery(config)
+            }
+        } else {
+            await reconcileSystemProxy()
+        }
         await reconcileTun()
+    }
+
+    func wantsNetworkRecovery(previousTunActive: Bool) -> Bool {
+        userIntent.systemProxyEnabled || (userIntent.tunOverridden ? userIntent.tunEnabled : previousTunActive)
+    }
+
+    /// Reconcile a freshly observed local controller after the network settles.
+    /// Unlike profile/startup reconciliation, this never writes healthy settings
+    /// or takes over an unrelated system proxy.
+    func recoverAfterNetworkChange(
+        observed: ClashConfig, previous: ClashConfig, profile: String,
+        session: ApiRequestTransport.LocalCoreSession, revision: UInt64
+    ) async {
+        func current() -> Bool {
+            !Task.isCancelled && ExitManager.shared.quitState == .idle &&
+                RemoteControlManager.selectConfig == nil &&
+                ConfigManager.shared.currentConfigControllerID == nil &&
+                ConfigManager.shared.kernelState == .running &&
+                ConfigManager.selectConfigName == profile &&
+                ApiRequestTransport.LocalCoreSession.current == session &&
+                !ConfigReloadManager.shared.hasPendingConfigOperation &&
+                !isUserProxyChangeInFlight && userActionRevision == revision
+        }
+        guard current(), Settings.disableSSIDList.isEmpty || SSIDSuspendTool.shared.isLocationPermissionResolved else { return }
+        let suspended = await SSIDSuspendTool.shared.shouldSuspend()
+        guard current() else { return }
+        suspendState.isSuspended = suspended
+        runtimeState.tunActive = observed.tun.enable
+        syncSystemProxyState()
+
+        let wantSystemProxy = userIntent.systemProxyEnabled && !suspended
+        let wantTun = (userIntent.tunOverridden ? userIntent.tunEnabled : previous.tun.enable) && !suspended
+
+        func canWrite() -> Bool {
+            current() && suspendState.isSuspended == suspended
+        }
+
+        // The existing helper writes all eligible network services. Check all
+        // of them (including PAC/WPAD) immediately before calling it; if any
+        // foreign state is present, do not issue the write.
+        if wantSystemProxy && !runtimeState.systemProxyActive && pendingNetworkProxyWrite == nil {
+            let task = Task { @MainActor in
+                guard canWrite(),
+                      NetworkChangeNotifier.canRestoreLocalProxy(for: observed, previous: previous) else {
+                    Logger.log("Network recovery: preserving external or unreadable system proxy settings", level: .info)
+                    return
+                }
+                let restored = await self.enableSystemProxy(skipSavingOriginal: true, recoveryAllowed: {
+                    canWrite() && NetworkChangeNotifier.canRestoreLocalProxy(for: observed, previous: previous)
+                })
+                self.syncSystemProxyState()
+                if restored { Logger.log("Network recovery: reapplied system proxy", level: .info) }
+            }
+            pendingNetworkProxyWrite = task
+            await task.value
+            pendingNetworkProxyWrite = nil
+        } else if !wantSystemProxy && pendingNetworkProxyWrite == nil {
+            // Disable only settings still exactly owned by ClashX, under the
+            // helper's preferences lock. Never use unconditional DisableProxy.
+            let owned = [observed, previous].first {
+                NetworkChangeNotifier.isCurrentSystemSetToClash(for: $0)
+            }
+            if let owned {
+                let task = Task { @MainActor in
+                    guard canWrite(),
+                          NetworkChangeNotifier.isCurrentSystemSetToClash(for: owned) else { return }
+                    await self.clearOwnedSystemProxyForRecovery(owned)
+                }
+                pendingNetworkProxyWrite = task
+                await task.value
+                pendingNetworkProxyWrite = nil
+            }
+        }
+        guard canWrite(), self.pendingTunApply == nil,
+              NetworkChangeNotifier.getPrimaryInterface() != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if wantTun, let lastNetworkTunRepair, now - lastNetworkTunRepair < 15 { return }
+
+        let missingTun = observed.tun.enable && NetworkChangeNotifier.knownTunInterfaceIsMissing(observed.tun.device)
+        if wantTun && (!observed.tun.enable || missingTun) {
+            // Do not toggle a healthy TUN. If an explicitly named device has
+            // vanished, retry enable once and verify the device before DNS.
+            lastNetworkTunRepair = now
+            _ = await enableTun(isRecovery: true)
+        } else if !wantTun && observed.tun.enable {
+            // Explicit Off and SSID suspension must never be delayed by a
+            // previous enable/DNS repair attempt.
+            _ = await disableTun(isRecovery: true)
+        } else if let dns = NetworkChangeNotifier.configuredPrimaryServiceDNS(),
+                  (wantTun && !ConfigManager.keepSystemDNSWithTun && dns != [ConfigManager.metaTunDNS]) ||
+                    (!wantTun && dns == [ConfigManager.metaTunDNS]) {
+            // A healthy TUN can lose its DNS override when the primary service
+            // changes. The helper already guards DNS ownership; repair DNS
+            // separately without issuing a TUN PATCH.
+            lastNetworkTunRepair = now
+            _ = await applyTunOnKernel(enabled: wantTun, reportFailure: false, isRecovery: true, dnsOnly: true)
+        }
+    }
+
+    private func clearOwnedSystemProxyForRecovery(_ config: ClashConfig) async {
+        do {
+            let message = ProxyConfigHelperMessages.RestoreOwnedProxyOnExit(
+                currentPort: config.usedHttpPort, socksPort: config.usedSocksPort,
+                info: try ProxyConfigHelperPropertyList([:]),
+                filterInterface: Settings.filterInterface, ignoreList: Settings.proxyIgnoreList)
+            if let error = try await PrivilegedHelperManager.shared.request(message) {
+                Logger.log("Network recovery: could not clear owned proxy: \(error)", level: .warning)
+            }
+        } catch {
+            Logger.log("Network recovery: could not clear owned proxy", level: .warning)
+        }
+        syncSystemProxyState()
     }
 
     // MARK: - SSID Suspend
@@ -267,7 +423,11 @@ final class ProxyManager: NSObject {
     func setSuspended(_ suspended: Bool) async {
         guard suspended != suspendState.isSuspended else { return }
         suspendState.isSuspended = suspended
-        await reconcileState()
+        // Let an already-issued recovery finish first, then enforce the
+        // latest SSID state. The old recovery checks the new suspend flag.
+        await pendingNetworkProxyWrite?.value
+        guard suspendState.isSuspended == suspended else { return }
+        await reconcileState(preserveExternalProxy: true)
     }
 
     // MARK: - System Proxy Helpers
@@ -283,7 +443,8 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableSystemProxy(skipSavingOriginal: Bool = false, reportFailure: Bool = false) async -> Bool {
+    private func enableSystemProxy(skipSavingOriginal: Bool = false, reportFailure: Bool = false,
+                                   recoveryAllowed: (() -> Bool)? = nil) async -> Bool {
         guard RemoteControlManager.selectConfig == nil,
               ConfigManager.shared.currentConfigControllerID == nil,
               let config = ConfigManager.shared.currentConfig else { return false }
@@ -324,7 +485,8 @@ final class ProxyManager: NSObject {
               ConfigManager.shared.currentConfigControllerID == nil,
               let current = ConfigManager.shared.currentConfig,
               current.usedHttpPort == port, current.usedSocksPort == socketPort,
-              !current.listenerExcludesLocalIPv4 else { return false }
+              !current.listenerExcludesLocalIPv4,
+              recoveryAllowed?() ?? true else { return false }
 
         do {
             let message = ProxyConfigHelperMessages.EnableProxy(
@@ -432,7 +594,8 @@ final class ProxyManager: NSObject {
     }
 
     @discardableResult
-    private func enableTun(reportFailure: Bool = false, userRequest: UInt64? = nil) async -> Bool {
+    private func enableTun(reportFailure: Bool = false, userRequest: UInt64? = nil,
+                           isRecovery: Bool = false) async -> Bool {
         let controllerID = RemoteControlManager.selectConfig?.uuid
         if await SSIDSuspendTool.shared.shouldSuspend() {
             Logger.log("not enableTun due to ssid in disabled list", level: .info)
@@ -441,26 +604,29 @@ final class ProxyManager: NSObject {
         guard controllerID == RemoteControlManager.selectConfig?.uuid,
               userRequest.map({ $0 == tunUserGeneration }) ?? !isApplyingUserTunChange
         else { return false }
-        return await applyTunOnKernel(enabled: true, reportFailure: reportFailure)
+        return await applyTunOnKernel(enabled: true, reportFailure: reportFailure, isRecovery: isRecovery)
     }
 
     @discardableResult
-    private func disableTun(reportFailure: Bool = false) async -> Bool {
-        await applyTunOnKernel(enabled: false, reportFailure: reportFailure)
+    private func disableTun(reportFailure: Bool = false, isRecovery: Bool = false) async -> Bool {
+        await applyTunOnKernel(enabled: false, reportFailure: reportFailure, isRecovery: isRecovery)
     }
 
     /// Single point that drives every regular TUN state change.
     @discardableResult
-    private func applyTunOnKernel(enabled: Bool, reportFailure: Bool) async -> Bool {
+    private func applyTunOnKernel(enabled: Bool, reportFailure: Bool,
+                                  isRecovery: Bool = false, dnsOnly: Bool = false) async -> Bool {
         guard ExitManager.shared.quitState == .idle else { return false }
         tunApplyGeneration &+= 1
         let generation = tunApplyGeneration
         let controllerID = RemoteControlManager.selectConfig?.uuid
+        let recoverySession = isRecovery ? ApiRequestTransport.LocalCoreSession.current : nil
         let previous = pendingTunApply
         let task = Task { @MainActor in
             _ = await previous?.value
             return await self.performTunChange(enabled: enabled, reportFailure: reportFailure,
-                                               generation: generation, controllerID: controllerID)
+                                               generation: generation, controllerID: controllerID,
+                                               recoverySession: recoverySession, dnsOnly: dnsOnly)
         }
         pendingTunApply = task
         let result = await task.value
@@ -471,16 +637,42 @@ final class ProxyManager: NSObject {
     }
 
     private func performTunChange(
-        enabled: Bool, reportFailure: Bool, generation: UInt64, controllerID: String?
+        enabled: Bool, reportFailure: Bool, generation: UInt64, controllerID: String?,
+        recoverySession: ApiRequestTransport.LocalCoreSession?, dnsOnly: Bool
     ) async -> Bool {
         func isCurrent() -> Bool {
             generation == tunApplyGeneration && ExitManager.shared.quitState == .idle &&
-                controllerID == RemoteControlManager.selectConfig?.uuid
+                controllerID == RemoteControlManager.selectConfig?.uuid &&
+                (recoverySession.map { $0 == ApiRequestTransport.LocalCoreSession.current &&
+                    controllerID == nil && !isUserProxyChangeInFlight &&
+                    !ConfigReloadManager.shared.hasPendingConfigOperation } ?? true)
         }
         guard isCurrent() else { return false }
         Logger.log("applyTunOnKernel enabled=\(enabled) generation=\(generation)")
-        let result = await ApiRequest.updateTun(enable: enabled, requiresLocalCore: controllerID == nil)
+        let result: ApiRequest.TunUpdateResult
+        if dnsOnly {
+            result = .confirmed
+        } else {
+            result = await ApiRequest.updateTun(enable: enabled, requiresLocalCore: controllerID == nil,
+                                                timeout: recoverySession == nil ? nil : .seconds(8))
+        }
         guard isCurrent() else { return false }
+        if recoverySession != nil, result != .confirmed {
+            // A failed automatic disable must not restore DNS while TUN may
+            // still be active. The normal explicit shutdown path is unchanged.
+            return false
+        }
+        // For an automatic repair, ensure the actual state/device still
+        // matches before making a DNS write; dnsOnly must never PATCH TUN.
+        if let recoverySession, enabled || dnsOnly {
+            guard let config = await ApiRequest.localListenerConfig(in: recoverySession),
+                  config.tun.enable == enabled,
+                  !enabled || !NetworkChangeNotifier.knownTunInterfaceIsMissing(config.tun.device),
+                  isCurrent() else {
+                Logger.log("Network recovery: TUN state/device could not be verified", level: .warning)
+                return false
+            }
+        }
         if case .mismatch(let actual) = result {
             runtimeState.tunActive = actual
         }
@@ -592,6 +784,7 @@ final class ProxyManager: NSObject {
 
     func updateProxyPortsIfNeeded(oldConfig: ClashConfig?, newConfig: ClashConfig) async {
         guard RemoteControlManager.selectConfig == nil,
+              !AppDelegate.shared.isRecoveringNetwork,
               ConfigManager.shared.currentConfigControllerID == nil,
               let current = ConfigManager.shared.currentConfig,
               current.usedHttpPort == newConfig.usedHttpPort,

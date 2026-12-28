@@ -122,6 +122,10 @@ enum Settings {
     @UserDefault("apiPortAllowLan", defaultValue: false)
     static var apiPortAllowLan: Bool
 
+    static let autoNetworkRecoveryKey = "autoNetworkRecovery"
+    @UserDefault(autoNetworkRecoveryKey, defaultValue: true)
+    static var autoNetworkRecovery: Bool
+
     @UserDefault("disableSSIDList", defaultValue: [])
     static var disableSSIDList: [String]
 

@@ -25,6 +25,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor private var pendingDashboardTab: SidebarItem?
     @MainActor private var systemProxyMenuUpdateInFlight = false
     @MainActor private var allowLanMenuUpdateInFlight = false
+    @MainActor private var networkRecoveryTask: Task<Void, Never>?
+    @MainActor private var isMachineSleeping = false
+    @MainActor private(set) var isRecoveringNetwork = false
+    @MainActor private var isRestartingExitedCore = false
 
     @IBOutlet var statusMenu: NSMenu!
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
@@ -395,6 +399,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(resetProxySettingOnWakeupFromSleep),
             name: NSWorkspace.didWakeNotification, object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(rememberMachineSleep),
+            name: NSWorkspace.willSleepNotification, object: nil
+        )
+
+        // Dynamic proxy notifications are also emitted by our helper writes.
+        // Only wake and IP/route changes trigger repair so writes cannot feed
+        // themselves back into the recovery loop.
+        NotificationCenter.default.rx.notification(.systemNetworkStatusIPUpdate)
+            .observe(on: MainScheduler.instance)
+            .bind { [weak self] _ in
+                Task { @MainActor in self?.scheduleNetworkRecovery() }
+            }.disposed(by: disposeBag)
 
         ProxyHealthCheckManager.shared.setupHealthCheckOnIPAddressChange(disposeBag: disposeBag)
 
@@ -460,10 +477,130 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func resetProxySettingOnWakeupFromSleep() {
-        Task {
-            await ProxyManager.shared.reconcileState()
+    @objc func rememberMachineSleep() {
+        Task { @MainActor in
+            isMachineSleeping = true
+            if !isRecoveringNetwork {
+                networkRecoveryTask?.cancel()
+                networkRecoveryTask = nil
+            }
         }
+    }
+
+    @objc func resetProxySettingOnWakeupFromSleep() {
+        Task { @MainActor in
+            isMachineSleeping = false
+            scheduleNetworkRecovery()
+        }
+    }
+
+    @MainActor
+    func networkRecoveryPreferenceChanged(enabled: Bool) {
+        // Cancel a pending check immediately. Let an already-started repair
+        // finish safely rather than stopping Mihomo during its initial apply.
+        if !enabled, !isRecoveringNetwork {
+            networkRecoveryTask?.cancel()
+            networkRecoveryTask = nil
+        }
+    }
+
+    @MainActor
+    private func scheduleNetworkRecovery() {
+        guard Settings.autoNetworkRecovery, !isMachineSleeping, !isRecoveringNetwork,
+              ExitManager.shared.quitState == .idle,
+              RemoteControlManager.selectConfig == nil,
+              ConfigManager.shared.lastLocalConfig != nil else { return }
+        // Coalesce multiple wake, IP and route changes while Wi-Fi/DHCP settle.
+        networkRecoveryTask?.cancel()
+        networkRecoveryTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(seconds: 2) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            guard Settings.autoNetworkRecovery, !self.isMachineSleeping,
+                  ExitManager.shared.quitState == .idle else {
+                self.networkRecoveryTask = nil
+                return
+            }
+            self.isRecoveringNetwork = true
+            defer {
+                self.isRecoveringNetwork = false
+                self.networkRecoveryTask = nil
+            }
+            await self.recoverLocalNetworkIfNeeded()
+        }
+    }
+
+    /// A logging stream can observe the exit before the coalesced wake event.
+    /// The regular crash alert would quit the app before we get to recover it.
+    @MainActor
+    func canDeferCoreCrashNoticeForNetworkRecovery() -> Bool {
+        guard RemoteControlManager.selectConfig == nil,
+              let previous = ConfigManager.shared.lastLocalConfig,
+              ProxyManager.shared.wantsNetworkRecovery(previousTunActive: previous.tun.enable) else { return false }
+        return isRecoveringNetwork || (Settings.autoNetworkRecovery && (isMachineSleeping || networkRecoveryTask != nil))
+    }
+
+    @MainActor
+    private func recoverLocalNetworkIfNeeded() async {
+        let manager = ConfigManager.shared
+        let proxies = ProxyManager.shared
+        guard let previous = manager.lastLocalConfig else { return }
+        let profile = ConfigManager.selectConfigName
+        let revision = proxies.userActionRevision
+        func stillAllowed() -> Bool {
+            !isMachineSleeping && !Task.isCancelled && ExitManager.shared.quitState == .idle &&
+                RemoteControlManager.selectConfig == nil &&
+                ConfigManager.selectConfigName == profile &&
+                !ConfigReloadManager.shared.hasPendingConfigOperation &&
+                !proxies.isUserProxyChangeInFlight && proxies.userActionRevision == revision
+        }
+        guard stillAllowed(), manager.kernelState == .running || manager.kernelState == .disconnected,
+              NetworkChangeNotifier.getPrimaryInterface() != nil,
+              Settings.disableSSIDList.isEmpty || SSIDSuspendTool.shared.isLocationPermissionResolved,
+              await clashProcess.hasUsableProfile(), stillAllowed() else { return }
+
+        var session = ApiRequestTransport.LocalCoreSession.current
+        func readConfig(_ session: ApiRequestTransport.LocalCoreSession) async -> ClashConfig? {
+            try? await ApiRequestTransport.req(
+                "/configs", requiresCoreRunning: false, requiresLocalCore: true,
+                timeout: .seconds(3), localSession: session
+            ).validate().responseDecodable(ClashConfig.self)
+        }
+
+        var observed = await readConfig(session)
+        if observed == nil {
+            // A slow-to-wake controller is not a crash. Retry once before
+            // consulting launchd, with no external network/health test.
+            do { try await Task.sleep(seconds: 1) } catch { return }
+            guard stillAllowed(), session == ApiRequestTransport.LocalCoreSession.current else { return }
+            observed = await readConfig(session)
+        }
+        guard stillAllowed(), session == ApiRequestTransport.LocalCoreSession.current else { return }
+
+        if observed == nil {
+            guard proxies.wantsNetworkRecovery(previousTunActive: previous.tun.enable),
+                  !(await SSIDSuspendTool.shared.shouldSuspend()), stillAllowed() else { return }
+            isRestartingExitedCore = true
+            let recovered = await clashProcess.recoverExitedAfterNetworkChange(
+                delegate: self, expectedProfile: profile, previousTunActive: previous.tun.enable, revision: revision)
+            isRestartingExitedCore = false
+            guard recovered, stillAllowed() else {
+                Logger.log("Network recovery: core state could not be safely recovered", level: .warning)
+                return
+            }
+            session = ApiRequestTransport.LocalCoreSession.current
+            observed = await readConfig(session)
+        }
+        guard let observed, stillAllowed(),
+              session == ApiRequestTransport.LocalCoreSession.current else { return }
+        if manager.kernelState == .disconnected {
+            manager.kernelState = .running
+            ConfigReloadManager.shared.resetStreamApi()
+        }
+        guard manager.kernelState == .running else { return }
+        manager.currentConfig = observed
+        await proxies.recoverAfterNetworkChange(
+            observed: observed, previous: previous, profile: profile,
+            session: session, revision: revision)
     }
 }
 
@@ -500,7 +637,8 @@ extension AppDelegate: ClashProcessDelegate {
 	}
 	
     func clashProcessDidUpdateConfig(_ process: ClashProcess) async {
-        await ConfigReloadManager.shared.handleClashConfigUpdated(isInitialApply: !hasAppliedCoreConfig)
+        await ConfigReloadManager.shared.handleClashConfigUpdated(
+            isInitialApply: !hasAppliedCoreConfig, isNetworkRecovery: isRestartingExitedCore)
         hasAppliedCoreConfig = true
 	}
 	

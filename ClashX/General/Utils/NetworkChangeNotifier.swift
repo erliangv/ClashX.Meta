@@ -74,7 +74,7 @@ class NetworkChangeNotifier {
             NetworkChangeNotifier.handleIPStoreChange()
         }
         if let store = SCDynamicStoreCreate(nil, "com.clashx.ipv4.networknotification" as CFString, ipCallback, nil) {
-            SCDynamicStoreSetNotificationKeys(store, nil, ["State:/Network/Global/IPv4" as CFString] as CFArray)
+            SCDynamicStoreSetNotificationKeys(store, nil, ["State:/Network/Global/IPv4" as CFString, "State:/Network/Global/IPv6" as CFString] as CFArray)
             SCDynamicStoreSetDispatchQueue(store, ipQueue)
             ipStore = store
         } else {
@@ -150,7 +150,7 @@ class NetworkChangeNotifier {
     }
 
     static func getRawProxySetting() -> [String: AnyObject] {
-        return CFNetworkCopySystemProxySettings()?.takeRetainedValue() as! [String: AnyObject]
+        return CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: AnyObject] ?? [:]
     }
 
     static func currentSystemProxySetting() -> (UInt, UInt, UInt) {
@@ -216,15 +216,105 @@ class NetworkChangeNotifier {
         return false
     }
 
-    static func getPrimaryInterface() -> String? {
-        let store = SCDynamicStoreCreate(nil, "ClashX" as CFString, nil, nil)
-        if store == nil {
-            return nil
-        }
+    /// The helper's EnableProxy writes every eligible service, not only the active
+    /// interface. Recovery must never use it while an unrelated proxy or PAC is
+    /// configured on ANY of those services.
+    static func canRestoreLocalProxy(for config: ClashConfig, previous: ClashConfig?) -> Bool {
+        guard let global = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+              let preferences = SCPreferencesCreate(nil, "ClashX recovery" as CFString, nil),
+              let services = SCPreferencesGetValue(preferences, kSCPrefNetworkServices) as? [String: Any],
+              !services.isEmpty else { return false }
 
-        let key = SCDynamicStoreKeyCreateNetworkGlobalEntity(nil, kSCDynamicStoreDomainState, kSCEntNetIPv4)
-        let dict = SCDynamicStoreCopyValue(store, key) as? [String: String]
-        return dict?[kSCDynamicStorePropNetPrimaryInterface as String]
+        let httpPorts = Set([config.usedHttpPort, previous?.usedHttpPort ?? 0].filter { $0 > 0 })
+        let socksPorts = Set([config.usedSocksPort, previous?.usedSocksPort ?? 0].filter { $0 > 0 })
+        func safe(_ settings: [String: Any]) -> Bool {
+            Self.canRecoverProxySettings(settings, httpPorts: httpPorts, socksPorts: socksPorts)
+        }
+        guard safe(global) else { return false }
+
+        var eligibleCount = 0
+        for value in services.values {
+            guard let service = value as? [String: Any] else { return false }
+            let interface = service["Interface"] as? [String: Any]
+            let hardware = interface?["Hardware"] as? String
+            guard !Settings.filterInterface || ["AirPort", "Wi-Fi", "Ethernet"].contains(hardware ?? "") else { continue }
+            eligibleCount += 1
+            if let value = service["Proxies"] {
+                guard let proxies = value as? [String: Any], safe(proxies) else { return false }
+            }
+        }
+        return eligibleCount > 0
+    }
+
+    /// A disabled proxy or a partial set of our own loopback listeners is safe.
+    /// Unknown active proxy protocols, auto-discovery/PAC and scoped foreign
+    /// settings conservatively veto automatic restoration.
+    static func canRecoverProxySettings(
+        _ settings: [String: Any], httpPorts: Set<Int>, socksPorts: Set<Int>
+    ) -> Bool {
+        let allowed = [
+            "HTTPEnable": ("HTTPProxy", "HTTPPort", httpPorts),
+            "HTTPSEnable": ("HTTPSProxy", "HTTPSPort", httpPorts),
+            "SOCKSEnable": ("SOCKSProxy", "SOCKSPort", socksPorts)
+        ]
+        for (key, value) in settings {
+            if key == "__SCOPED__" || key == "__SUPPLEMENTAL__" {
+                guard let nested = value as? [String: Any] else { return false }
+                for item in nested.values {
+                    guard let proxy = item as? [String: Any],
+                          canRecoverProxySettings(proxy, httpPorts: httpPorts, socksPorts: socksPorts) else { return false }
+                }
+                continue
+            }
+            guard key.hasSuffix("Enable") else { continue }
+            guard let flag = value as? NSNumber else { return false }
+            guard flag.boolValue else { continue }
+            guard let (hostKey, portKey, ports) = allowed[key],
+                  settings[hostKey] as? String == "127.0.0.1",
+                  let port = settings[portKey] as? NSNumber,
+                  ports.contains(port.intValue) else { return false }
+        }
+        return true
+    }
+
+    /// Unlike the aggregate resolver (which may expose TUN DNS instead), inspect
+    /// the configured DNS of the actual primary network service. nil means the
+    /// service is not yet readable, so recovery must not guess.
+    static func configuredPrimaryServiceDNS() -> [String]? {
+        guard let store = SCDynamicStoreCreate(nil, "ClashX recovery" as CFString, nil, nil),
+              let preferences = SCPreferencesCreate(nil, "ClashX recovery" as CFString, nil),
+              let services = SCPreferencesGetValue(preferences, kSCPrefNetworkServices) as? [String: Any] else { return nil }
+        let protocols = [kSCEntNetIPv4, kSCEntNetIPv6]
+        for proto in protocols {
+            let key = SCDynamicStoreKeyCreateNetworkGlobalEntity(nil, kSCDynamicStoreDomainState, proto)
+            guard let entity = SCDynamicStoreCopyValue(store, key) as? [String: Any],
+                  let id = entity[kSCDynamicStorePropNetPrimaryService as String] as? String,
+                  let service = services[id] as? [String: Any] else { continue }
+            guard let value = service[kSCEntNetDNS as String] else { return [] }
+            guard let dns = value as? [String: Any] else { return nil }
+            guard let addresses = dns[kSCPropNetDNSServerAddresses as String] else { return [] }
+            return addresses as? [String]
+        }
+        return nil
+    }
+
+    /// A generic device name (for example "utun") is not evidence of failure.
+    static func knownTunInterfaceIsMissing(_ device: String) -> Bool {
+        guard device.hasPrefix("utun"), !device.dropFirst(4).isEmpty,
+              device.dropFirst(4).allSatisfy(\.isNumber) else { return false }
+        return if_nametoindex(device) == 0
+    }
+
+    static func getPrimaryInterface() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "ClashX" as CFString, nil, nil) else { return nil }
+        for proto in [kSCEntNetIPv4, kSCEntNetIPv6] {
+            let key = SCDynamicStoreKeyCreateNetworkGlobalEntity(nil, kSCDynamicStoreDomainState, proto)
+            if let dict = SCDynamicStoreCopyValue(store, key) as? [String: Any],
+               let interface = dict[kSCDynamicStorePropNetPrimaryInterface as String] as? String {
+                return interface
+            }
+        }
+        return nil
     }
 
     static func getPrimaryIsDhcp() -> Bool {

@@ -14,6 +14,7 @@ final class ConfigReloadManager {
     private var remoteControlResetTask: Task<Void, Never>?
     private var queuedConfigUpdate: Task<ErrorString?, Never>?
     private var configUpdateSequence: UInt64 = 0
+    var hasPendingConfigOperation: Bool { queuedConfigUpdate != nil }
 
     private init() {}
 
@@ -405,7 +406,7 @@ final class ConfigReloadManager {
         )
     }
 
-    func handleClashConfigUpdated(isInitialApply: Bool = false) async {
+    func handleClashConfigUpdated(isInitialApply: Bool = false, isNetworkRecovery: Bool = false) async {
         if isInitialApply {
             ConfigManager.shared.kernelState = .reloadingConfig
         }
@@ -413,14 +414,21 @@ final class ConfigReloadManager {
         let currentConfig = await ApiRequest.requestConfig()
         if let currentConfig {
             ConfigManager.shared.currentConfig = currentConfig
+            if RemoteControlManager.selectConfig == nil, !isInitialApply {
+                await AppDelegate.shared.clashProcess.markProfileApplied()
+            }
         }
 
-        await ProxyManager.shared.reconcileState()
+        // A wake recovery uses fresh state, preserves external proxy ownership,
+        // and does not need to register SSID observers a second time.
+        if !isNetworkRecovery {
+            await ProxyManager.shared.reconcileState()
 
-        if isInitialApply {
-            await SSIDSuspendTool.shared.setup()
-        } else {
-            await SSIDSuspendTool.shared.update()
+            if isInitialApply {
+                await SSIDSuspendTool.shared.setup()
+            } else {
+                await SSIDSuspendTool.shared.update()
+            }
         }
 
         resetStreamApi()

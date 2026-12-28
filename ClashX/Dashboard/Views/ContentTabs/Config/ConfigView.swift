@@ -32,6 +32,7 @@ struct ConfigView: View {
     @State private var proxyPortDraft: [String: String] = [:]
     @State private var isApplyingProxyPorts = false
     @State private var proxyPortError: String?
+    @AppStorage(Settings.autoNetworkRecoveryKey) private var autoNetworkRecovery = true
 	
 	private let toggleStyle = SwitchToggleStyle()
 	
@@ -42,16 +43,15 @@ struct ConfigView: View {
                 if segment == .core {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Core Configuration").font(.title3.weight(.semibold))
-                        content1
+                        content1.disabled(!hasLoadedConfig)
                         if RemoteControlManager.selectConfig == nil {
-                            applyProxyPortsControls
+                            applyProxyPortsControls.disabled(!hasLoadedConfig)
                         }
                         Text("TUN").font(.headline).padding(.top, 4)
-                        tunView
+                        tunView.disabled(!hasLoadedConfig)
                         Text("Network").font(.headline).padding(.top, 4)
                         content2
                     }
-                    .disabled(!hasLoadedConfig)
                 }
             }
             .padding(20)
@@ -317,6 +317,7 @@ struct ConfigView: View {
                 .toggleStyle(toggleStyle)
                 .disabled(isSettingAllowLAN)
 			}
+            .disabled(!hasLoadedConfig)
             .help("Allows devices on your LAN to connect to the proxy. It does not enable IP forwarding or make this Mac a transparent gateway.")
 			
 			ConfigItemView(name: "Sniffer") {
@@ -329,6 +330,7 @@ struct ConfigView: View {
                 })
                 .toggleStyle(toggleStyle)
 			}
+            .disabled(!hasLoadedConfig)
 			
 			/*
 			ConfigItemView(name: "Reload") {
@@ -351,6 +353,7 @@ struct ConfigView: View {
 					Text("Update GEO Databases")
 				}
 			}
+            .disabled(!hasLoadedConfig)
 			
 			ConfigItemView(name: "FakeIP") {
 				Button {
@@ -359,6 +362,18 @@ struct ConfigView: View {
 					Text("Flush dns cache")
 				}
 			}
+            .disabled(!hasLoadedConfig)
+
+            if RemoteControlManager.selectConfig == nil {
+                ConfigItemView(name: "Automatic Network Recovery") {
+                    Toggle("", isOn: $autoNetworkRecovery)
+                        .toggleStyle(toggleStyle)
+                        .onChange(of: autoNetworkRecovery) { enabled in
+                            AppDelegate.shared.networkRecoveryPreferenceChanged(enabled: enabled)
+                        }
+                }
+                .help("Check and recover the local core, system proxy and TUN after waking or changing networks.")
+            }
 		}
 	}
 }

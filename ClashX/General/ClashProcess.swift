@@ -43,6 +43,12 @@ actor ClashProcess {
 		var isRunning: Bool {
 			(pid ?? 0) > 0
 		}
+        var hasConfirmedExit: Bool {
+            !isRunning && (
+                (lastExitCode.map { $0 != "(never exited)" && !$0.isEmpty } ?? false) ||
+                (lastTerminatingSignal.map { !$0.isEmpty } ?? false)
+            )
+        }
 	}
 
 	static func metaLaunchdStatus() async -> MetaLaunchdStatus? {
@@ -80,7 +86,7 @@ actor ClashProcess {
 	private static func parseMetaLaunchdStatus(from output: String) -> MetaLaunchdStatus {
 		func value(for key: String) -> String? {
 			output.split(separator: "\n")
-				.first { $0.contains(key) }
+				.first { $0.trimmingCharacters(in: .whitespaces).hasPrefix(key) }
 				.flatMap { $0.split(separator: "=").last }
 				.map { $0.trimmingCharacters(in: .whitespaces) }
 		}
@@ -97,6 +103,7 @@ actor ClashProcess {
 	private weak var delegate: (any ClashProcessDelegate)?
 	private var startTask: Task<Void, Never>?
     private var terminationRequested = false
+    private var lastNetworkRecoveryAttempt: TimeInterval?
 
     private static func resolveLaunchPath(md5: String, source: CoreSource = .selection) -> (path: String?, err: String?) {
 		Logger.log("Get launchPath")
@@ -157,7 +164,7 @@ actor ClashProcess {
         startTask?.cancel()
     }
 
-	func startIfNeeded(delegate: any ClashProcessDelegate) async {
+	func startIfNeeded(delegate: any ClashProcessDelegate, automaticRecovery: Bool = false) async {
         guard !terminationRequested, coreState != .running else { return }
 		self.delegate = delegate
 
@@ -170,19 +177,55 @@ actor ClashProcess {
 			await MainActor.run {
 				ConfigManager.shared.kernelState = .starting
 			}
-			await self.runStartSequence()
+			await self.runStartSequence(automaticRecovery: automaticRecovery)
 		}
 		startTask = task
 		await task.value
 	}
 
-	private func runStartSequence() async {
+    func hasUsableProfile() -> Bool { appliedConfig }
+
+    func markProfileApplied() {
+        if coreState == .running { appliedConfig = true }
+    }
+
+    /// A cached actor state of .running is not proof that launchd still has
+    /// the process. Only recover a confirmed exit, never interrupt a live core
+    /// merely because a socket or HTTP request temporarily failed.
+    func recoverExitedAfterNetworkChange(delegate: any ClashProcessDelegate,
+                                         expectedProfile: String,
+                                         previousTunActive: Bool, revision: UInt64) async -> Bool {
+        guard !terminationRequested, startTask == nil, coreState == .running else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastNetworkRecoveryAttempt, now - lastNetworkRecoveryAttempt < 60 { return false }
+
+        guard let status = await Self.metaLaunchdStatus(), status.hasConfirmedExit else { return false }
+
+        let permitted = await MainActor.run {
+            ExitManager.shared.quitState == .idle &&
+                RemoteControlManager.selectConfig == nil &&
+                ConfigManager.selectConfigName == expectedProfile &&
+                !ConfigReloadManager.shared.hasPendingConfigOperation &&
+                AppDelegate.shared.isRecoveringNetwork &&
+                !ProxyManager.shared.isUserProxyChangeInFlight &&
+                ProxyManager.shared.userActionRevision == revision &&
+                ProxyManager.shared.wantsNetworkRecovery(previousTunActive: previousTunActive)
+        }
+        guard permitted, !terminationRequested, startTask == nil, coreState == .running else { return false }
+        lastNetworkRecoveryAttempt = now
+        coreState = .stopped
+        Logger.log("Network recovery: restarting confirmed exited Mihomo core", level: .warning)
+        await startIfNeeded(delegate: delegate, automaticRecovery: true)
+        return !terminationRequested && appliedConfig && coreState == .running
+    }
+
+	private func runStartSequence(automaticRecovery: Bool) async {
         appliedConfig = false
 		defer {
 			startTask = nil
 		}
 
-        guard let launchPath = await resolveLaunchPathWithRetry() else { return }
+        guard let launchPath = await resolveLaunchPathWithRetry(automaticRecovery: automaticRecovery) else { return }
 
 		var didStartCore = false
 
@@ -201,7 +244,7 @@ actor ClashProcess {
             try Task.checkCancellation()
 			try await prepareConfigFile()
             try Task.checkCancellation()
-			let config = try await generateInitConfig()
+			let config = try await generateInitConfig(automaticRecovery: automaticRecovery)
 			coreState = .starting
 			await MainActor.run {
 				ConfigManager.shared.kernelState = .starting
@@ -235,7 +278,24 @@ actor ClashProcess {
 
 			await delegate?.clashProcess(self, didStartWith: res)
             try Task.checkCancellation()
-			try await pushInitConfig()
+            let recoveryRevision: UInt64?
+            if automaticRecovery {
+                // The minimal recovery config rejects requests until this
+                // profile is installed. Do not activate a profile after the
+                // user switched controller or entered a suspended SSID.
+                let permitted = await RemoteControlManager.selectConfig == nil
+                let suspended = await SSIDSuspendTool.shared.shouldSuspend()
+                let intent = await MainActor.run {
+                    (ProxyManager.shared.isUserProxyChangeInFlight, ProxyManager.shared.userActionRevision)
+                }
+                guard permitted, !suspended, !intent.0 else {
+                    throw StartMetaError.pushConfigFailed("Automatic recovery deferred while network or proxy state is changing.")
+                }
+                recoveryRevision = intent.1
+            } else {
+                recoveryRevision = nil
+            }
+            try await pushInitConfig(recoveryRevision: recoveryRevision)
             appliedConfig = true
 			Logger.log("Init config file success.")
 		} catch {
@@ -244,7 +304,7 @@ actor ClashProcess {
 		}
 	}
 
-    private func resolveLaunchPathWithRetry() async -> String? {
+    private func resolveLaunchPathWithRetry(automaticRecovery: Bool) async -> String? {
         while !Task.isCancelled {
             coreState = .checkingLaunchPath
             await MainActor.run { ConfigManager.shared.kernelState = .checkingLaunchPath }
@@ -261,6 +321,10 @@ actor ClashProcess {
             coreState = .stopped
             await MainActor.run { ConfigManager.shared.kernelState = .failedToStart }
             let message = result.err ?? "Load internal Meta Core failed."
+            if automaticRecovery {
+                await delegate?.clashProcess(self, didFailToStartWith: StartMetaError.startMetaFailed(message))
+                return nil
+            }
             guard await delegate?.clashProcess(self, retryAfterLaunchPathError: message) == true else {
                 return nil
             }
@@ -344,9 +408,13 @@ actor ClashProcess {
         ConfigManager.useTemporaryConfig("config", whileSavedNameIs: configName)
     }
 
-	private func generateInitConfig() async throws -> ClashMetaConfig.Config {
+	private func generateInitConfig(automaticRecovery: Bool) async throws -> ClashMetaConfig.Config {
 		let paths = try await safePaths()
 		var config = await ClashMetaConfig.generateInitConfig()
+        // Existing system proxy listeners may still point at the old port
+        // while the replacement core starts. Never forward unmatched traffic
+        // directly during this minimal-config recovery window.
+        if automaticRecovery { config.rules.append("MATCH,REJECT") }
 		config.safePaths = paths.joined(separator: ":")
 		let occupied = Set((await usedPorts() ?? "").split(separator: ",").compactMap { Int($0) })
         let listenerPorts = Settings.proxyListenerPorts
@@ -430,7 +498,7 @@ actor ClashProcess {
 		return res
 	}
 
-	private func pushInitConfig() async throws {
+	private func pushInitConfig(recoveryRevision: UInt64? = nil) async throws {
 		ClashProxy.cleanCache()
 		let configName = ConfigManager.selectConfigName
 		Logger.log("Push init config file: \(configName)")
@@ -444,6 +512,19 @@ actor ClashProcess {
 			throw StartMetaError.pushConfigFailed(error.localizedDescription)
 		}
 
+        if let recoveryRevision {
+            let suspended = await SSIDSuspendTool.shared.shouldSuspend()
+            let permitted = await MainActor.run {
+                !ProxyManager.shared.isUserProxyChangeInFlight &&
+                    ProxyManager.shared.userActionRevision == recoveryRevision &&
+                    ConfigManager.selectConfigName == configName &&
+                    RemoteControlManager.selectConfig == nil &&
+                    ExitManager.shared.quitState == .idle
+            }
+            guard permitted, !suspended else {
+                throw StartMetaError.pushConfigFailed("Automatic recovery deferred while network or proxy state is changing.")
+            }
+        }
         switch await ApiRequest.requestConfigUpdate(configPath: composedPath) {
         case .rejected(let error):
             throw StartMetaError.pushConfigFailed(error)

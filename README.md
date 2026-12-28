@@ -17,6 +17,7 @@ A rule based proxy for Mac based on [Mihomo](https://wiki.metacubex.one/).
 
 - Mihomo Core
 - Tun mode support
+- Wake and network-change recovery: checks the local core, system proxy and TUN state after the network settles; repairs only missing resources and respects manual and SSID-based disconnects. Enabled by default; switch it off in Configuration → Core Configuration → Network.
 
 Bundled web dashboards are updated with ClashX Meta, not through the dashboard’s own upgrade button.
 

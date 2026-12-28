@@ -288,6 +288,10 @@ final class ApiRequestStream {
 				await notifyStreamStatusChanged()
 			}
 		case .crashed:
+            if AppDelegate.shared.canDeferCoreCrashNoticeForNetworkRecovery() {
+                Logger.log("Core exited during a sleep/network transition; deferring crash alert for recovery", level: .info)
+                return
+            }
 			guard isCoreProcessAlive else { return }
 			isCoreProcessAlive = false
 			await UserNotificationCenter.shared.postCoreCrashNotice()
